@@ -1,0 +1,463 @@
+// Copyright 2026 The Khronos Group Inc.
+//
+// SPDX-License-Identifier: CC-BY-4.0
+
+include::{generated}/meta/{refprefix}VK_NV_ycbcr_image_mipmaps.adoc[]
+
+=== Other Extension Metadata
+
+*Last Modified Date*::
+    2026-11-24
+*IP Status*::
+    No known IP claims.
+*Interactions and External Dependencies*::
+  - Interacts with `apiext:VK_EXT_ycbcr_image_arrays`; the two are
+    orthogonal and can: be used together.
+  - Video use requires `apiext:VK_KHR_video_queue` and a codec-specific
+    extension.
+  - Interacts with
+    `apiext:VK_ANDROID_external_memory_android_hardware_buffer` and
+    `apiext:VK_QNX_external_memory_screen_buffer` when an external-memory
+    image uses an explicit {YCbCr} format.
+*Contributors*::
+  - Tony Zlatinski, NVIDIA
+
+=== Description
+
+Images created with one of the <<formats-requiring-sampler-ycbcr-conversion,
+formats that require a sampler {YCbCr} conversion>> are restricted to a
+single mip level.
+This prevents an application from building a subsampled pyramid of a video
+picture in a single image, which is the form the analysis passes that drive
+video encoding consume: hierarchical motion estimation, lookahead and
+scene-change detection, and the complexity statistics that drive per-region
+quantization.
+Camera capture and post-processing pipelines need the same resource shape
+for multi-scale stabilization, optical flow, vision preprocessing, preview
+composition, and pre-encode filtering while keeping level `0` in the
+camera's {YCbCr} representation.
+
+The <<features-ycbcrImageMipmaps, pname:ycbcrImageMipmaps>> feature allows
+images of these formats to be created with more than one mip level.
+Such an image has as many levels in its complete mipmap chain as any other
+image with the same extent.
+Because the reduced-resolution planes of such an image are defined relative
+to the plane with the largest dimensions, this extension also defines the
+<<resources-image-mip-level-sizing-ycbcr, dimensions of every level and of
+every plane at every level>>.
+Each level halves the previous one and aligns the plane with the largest
+dimensions down to the chroma subsampling of the format, so that every level
+is a whole subsampled picture in that format, and every other plane is an
+exact fraction of that plane.
+The reduced-resolution planes then form a conventional mipmap chain of their
+own, while the plane with the largest dimensions is not one above level `0`.
+Level `0` keeps the extent of the image.
+Every level, level `0` included, and every array layer of such an image is
+accessible to graphics and compute operations through an image view that
+selects that one level and one array layer.
+How many levels an implementation supports for a particular format is
+reported, as for any other format, by
+slink:VkImageFormatProperties::pname:maxMipLevels.
+For these formats, that limit does not depend on which transfer, sampled,
+storage, and color or input attachment usages the image has in addition to
+any video coding usages, so an image keeps those usages when it is created
+with more than one mip level.
+
+An image view of such an image with more than one mip level, unless the
+usage of the image view is limited to video coding and transfer usages,
+selects exactly one mip level and one array layer, which can: be any level
+and layer of the image.
+An image view whose usage is limited to video coding and transfer usages
+can: select several levels and layers.
+slink:VkYcbcrImageMipmapsImageFormatPropertiesNV, returned by
+flink:vkGetPhysicalDeviceImageFormatProperties2, reports for which images
+these restrictions are removed: pname:multiLevelViews lets an image view
+select several mip levels and array layers for any usage, and
+pname:multiLevelYcbcrConversion lets an image view sample the image with
+<<samplers-YCbCr-conversion, sampler {YCbCr} conversion>> across levels.
+pname:preciseLevelDimensions reports whether such views use the dimensions
+of each level itself, or the conventional dimensions, whose additional row
+or column holds a repetition of the level's edge.
+They depend on the format and on every other parameter the image is created
+with, including its external memory handle types, and the values that apply
+to an image are its <<resources-image-ycbcr-mipmap-properties, {YCbCr}
+mipmap properties>>.
+Image views of images with one mip level, including image views that select
+several array layers, are not affected.
+Video coding operations, copy commands, and image views that select one
+level and one array layer address that level directly and do not depend on
+these properties.
+
+include::{generated}/interfaces/VK_NV_ycbcr_image_mipmaps.adoc[]
+
+=== Issues
+
+1) Why is the number of supported mip levels not reported by a new query?
++
+--
+*RESOLVED*: slink:VkImageFormatProperties::pname:maxMipLevels already
+carries a per-format, per-tiling, per-usage, per-flags answer from the same
+call, and is already routed through <<resources-image-creation-limits, Image
+Creation Limits>>, which composes correctly with external memory handle
+types, video profile lists, DRM format modifiers, format lists and
+compression control.
+This extension relaxes the constraint on its value for these formats rather
+than adding a second maximum for the same image creation parameter, and
+requires the value not to depend on transfer, sampled, storage, and color or
+input attachment usages, as described in issue 9.
+An implementation can therefore report any count from `1` to the
+complete-chain count -- `2`, for example, when it supports levels `0` and
+`1` -- and the application selects the exact number to create with
+slink:VkImageCreateInfo::pname:mipLevels.
+The extent-dependent bound is the number of levels in the complete mipmap
+chain, which the application computes without a query.
+--
+
+2) Why does this extension define the mip level dimensions of the planes,
+   rather than reporting them?
++
+--
+*RESOLVED*: Defining them keeps the geometry of the pyramid portable.
+Copy commands, per-plane image views, per-plane subresource layouts, and
+video coding operations all address every level with dimensions the
+application computes from the extent and format, and the level count follows
+from the extent without a query.
+--
+
+3) How are the dimensions of a level defined when halving the previous level
+   gives an extent that is odd in a dimension the format subsamples?
++
+--
+*RESOLVED*: The plane with the largest dimensions is aligned down to the
+subsampling of the format.
+Each dimension of level [eq]#k# is that of level [eq]#k-1# halved with
+rounding down and then rounded down to a multiple of the largest width or
+height divisor of the planes of the format, or of the texel block extent of
+a single-plane format, and is at least that divisor.
+Every other plane divides those dimensions by its own divisors exactly.
+The complete mipmap chain has the conventional number of levels, and its
+last level has the size of the divisors, such as 2{times}2 for a code:_420
+format.
+A 1920{times}1080 code:_420 image has 11 levels, with heights of 1080, 540,
+270, 134, 66, 32, 16, 8, 4, 2, and 2 in the plane with the largest
+dimensions and of 540, 270, 135, 67, 33, 16, 8, 4, 2, 1, and 1 in the
+reduced-resolution planes.
+
+Every level is then a well-formed subsampled picture: every chroma sample
+has its full 2{times}2 or 2{times}1 block of luma texels.
+H.264 and H.265 code code:_420 pictures with even luma dimensions, which
+every level of such an image has.
+Neither video coding nor camera processing requires a particular direction
+of rounding; what they require is that the plane with the largest dimensions
+is a multiple of the subsampling.
+
+Rounding down has three properties that rounding up does not.
+Each reduced-resolution plane has, at every level, the dimensions the
+formula for conventional images gives for that plane, and the plane with the
+largest dimensions is never larger than a conventional level, other than at
+levels where the conventional extent is 1 in a subsampled dimension; a
+layout that places conventional levels therefore has room for every level.
+Every texel of a level corresponds to texels of the previous level, so a
+reduction reads only source texels and no level needs edge content that the
+previous level does not have.
+And it matches how video encoders commonly derive a half-size picture, by
+halving with rounding down and padding to the coding block.
+The cost is that each halving of an odd dimension drops the last row or
+column of each reduced-resolution plane and the last two rows or columns of
+the plane with the largest dimensions, as a conventional mip chain drops the
+last row or column of an odd level; level [eq]#k# then covers up to
+[eq]#2^k^ - 1# fewer rows or columns of level `0` at the edge.
+The level extent formula is specific to these formats, and
+<<resources-image-mip-level-sizing-ycbcr>> defines it in place of the
+formula for conventional images.
+
+Aligning the plane with the largest dimensions up to the subsampling instead
+was rejected.
+It also makes every level a well-formed subsampled picture and keeps every
+source texel, but the extra row or column at each odd halving has no
+counterpart in the previous level and has to be filled with edge content,
+neither plane forms a conventional mipmap chain, and the plane with the
+largest dimensions is larger than a conventional level from the first odd
+halving on.
+
+Rounding the reduced-resolution planes up instead, with the plane with the
+largest dimensions keeping the conventional extent [eq]#max(1,
+{lfloor}pname:width / 2^k^{rfloor})# {times} [eq]#max(1,
+{lfloor}pname:height / 2^k^{rfloor})# and every other plane dividing that
+extent by its divisors with rounding up, was rejected.
+It keeps the conventional level extent of the image, but at a level whose
+extent is odd in a subsampled dimension the last chroma sample of each row
+or column covers a single luma texel, so such a level is not a well-formed
+subsampled picture, and H.264 and H.265 cannot code it at that size.
+It also lets sampling with a sampler {YCbCr} conversion stretch chroma at
+such a level.
+
+Admitting only the levels at which every division of the conventional extent
+is exact was also rejected, because it ends the chain of a 1920{times}1080
+code:_420 image after 3 levels, at the point where a pyramid for analysis
+starts to be useful.
+--
+
+4) How is the mipmap chain populated, given that flink:vkCmdBlitImage does
+   not accept these formats?
++
+--
+*RESOLVED*: This extension does not add blit support.
+The chain can be populated by copy commands, by video coding operations
+targeting individual mip levels, or by rendering or compute shader writes
+through <<image-views-plane-view, per-plane image views>>, whose format is a
+single-plane format and is therefore not subject to the restrictions on
+formats requiring a sampler {YCbCr} conversion.
+Each copy region selects one mip level and its array layers, and for a
+multi-planar format one plane, using the existing image subresource members;
+its extent is measured in the selected plane at the selected level.
+In particular, a plane of any selected level can be copied to or from a
+selected mip level of a single-plane image with a compatible format and
+sufficient extent.
+For a single-plane format, a selected level can likewise be copied to or
+from a selected mip level of an image with a size-compatible format, such as
+ename:VK_FORMAT_R8G8B8A8_UNORM for ename:VK_FORMAT_G8B8G8R8_422_UNORM, with
+the copy extent size-adjusted as for any two formats with different texel
+block extents.
+The source and destination mip level indices need not match, and copies do
+not require any of the <<resources-image-ycbcr-mipmap-properties, {YCbCr}
+mipmap properties>>.
+All existing copy command, image usage, and format compatibility
+requirements continue to apply.
+--
+
+5) Can every level of the chain be used as a video picture resource?
++
+--
+*RESOLVED*: Any level can, but a video session constrains pname:codedExtent
+to lie between its pname:minCodedExtent and pname:maxCodedExtent, so the
+smaller levels of a chain cannot be used with a session configured for the
+extent of level `0`.
+Those levels are consumed by the application's own analysis passes, or by a
+second video session created for the smaller extent.
+The slink:VkImageViewCreateInfo::pname:subresourceRange.baseMipLevel of the
+image view of a video picture resource identifies the level used by the
+video coding operation.
+An image view whose usage is limited to video coding and transfer usages can
+select several mip levels and array layers whatever the {YCbCr} mipmap
+properties of the image are.
+The video picture resource nevertheless refers to only the image view's
+pname:subresourceRange.baseMipLevel, not to every level in its range.
+--
+
+6) How does this interact with sparse and disjoint images, and with external
+   formats?
++
+--
+*RESOLVED*: Support for sparse image creation flags is reported through the
+existing image format queries.
+An implementation that does not support mipmapped sparse images of these
+formats reports slink:VkImageFormatProperties::pname:maxMipLevels of `1` or
+reports the parameter combination as unsupported; this extension does not
+otherwise change sparse memory binding rules.
+For a disjoint image, the per-plane memory requirements returned by
+flink:vkGetImageMemoryRequirements2 cover all mip levels of that plane.
+Images created with ename:VK_FORMAT_UNDEFINED and a non-zero external format
+are outside the scope of the image and plane sizing rules in this extension.
+The external-memory extension's existing requirements on pname:mipLevels
+apply to them unchanged, and because Vulkan cannot observe the chroma
+subsampling of such a buffer, honoring the requested level count at import
+is the implementation's responsibility.
+This commonly applies to camera images imported using an opaque external
+format.
+An external-memory image created with an explicit format that requires
+sampler {YCbCr} conversion uses this extension's sizing rules.
+For Android hardware buffers and QNX Screen buffers, such an image is
+required to have either one level or its complete mipmap chain, as for any
+other format.
+If a camera allocation cannot be imported with an explicit format and the
+requested levels, the application can materialize level `0` in an
+application-owned, explicit-format mipmapped image and populate its
+remaining levels.
+--
+
+7) Why does an image view of an image with one of these formats and more
+   than one mip level select several mip levels or array layers only for
+   video coding and transfer usages, unless the implementation reports
+   pname:multiLevelViews for it?
++
+--
+*RESOLVED*: Because an implementation that can create, copy, and code every
+level of such an image cannot necessarily address a range of its levels or
+layers through one image view.
+On some implementations, texture hardware derives the placement of every
+level of an image view, and the spacing of its array layers, from the first
+level of the image view, halving the extent with rounding down.
+The plane with the largest dimensions has the extents defined in
+<<resources-image-mip-level-sizing-ycbcr>>, which are aligned down to the
+subsampling of the format and therefore differ from the derived extents at
+odd levels, and an implementation might also align the levels, or the memory
+blocks that hold them, for its video engines.
+The derivation then does not find the levels after the first level of an
+image view.
+It does not find the array layers either, even for an image view that
+selects a single level: in a layout that keeps the levels of each array
+layer together, the layers are spaced by the size of every level of a layer,
+which the derivation does not reproduce.
+Such an implementation points its texture hardware at a single level and a
+single array layer at any offset, but not at a range of either.
+
+Video coding operations address each picture resource explicitly, by image
+view and array layer, rather than through that derivation, so an image view
+whose usage is limited to video coding and transfer usages can span several
+mip levels and array layers, as the image view of a DPB does.
+The video picture resource selects the view's base mip level explicitly; the
+extra levels in the view do not enable mipmapped sampling.
+Transfer usages are permitted because copy commands do not access an image
+through an image view; they appear in the usage of an image view only when
+it inherits them from its image.
+
+Applications that need to sample across levels, or to access a range of
+levels or layers through one image view, query
+slink:VkYcbcrImageMipmapsImageFormatPropertiesNV for the parameters of the
+image and use such views where they are reported, and otherwise create one
+image view per level and array layer.
+--
+
+8) Does pname:multiLevelYcbcrConversion imply support for a particular
+   mipmap or chroma filter?
++
+--
+*RESOLVED*: No.
+All existing sampler {YCbCr} conversion and format feature requirements
+continue to apply.
+In particular, ename:VK_SAMPLER_MIPMAP_MODE_LINEAR requires
+ename:VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT, and
+ename:VK_FILTER_LINEAR chroma reconstruction requires
+ename:VK_FORMAT_FEATURE_SAMPLED_IMAGE_YCBCR_CONVERSION_LINEAR_FILTER_BIT.
+pname:multiLevelYcbcrConversion permits an image view with a sampler {YCbCr}
+conversion to select multiple levels; it does not add or mandate a filtering
+mode.
+--
+
+9) Does an image with more than one mip level support the sampled, storage,
+   and color or input attachment usages of an image with one mip level?
++
+--
+*RESOLVED*: Yes, through image views that each select one mip level and one
+array layer.
+For these formats, slink:VkImageFormatProperties::pname:maxMipLevels is
+required not to depend on which transfer, sampled, storage, and color or
+input attachment usages the image usage includes, or on which of
+ename:VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT and
+ename:VK_IMAGE_CREATE_EXTENDED_USAGE_BIT the image is created with.
+Adding mip levels therefore never costs an image with video coding usages
+any of those usages, and adding them never reduces the number of levels it
+can have.
+<<image-views-plane-view, Image views of individual planes>> need
+ename:VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT, and might need
+ename:VK_IMAGE_CREATE_EXTENDED_USAGE_BIT.
+Every level, level `0` included, and every array layer of such an image is
+accessible to graphics and compute operations through an image view that
+selects that one level and one array layer, with the usages an image view of
+an image with one mip level can have.
+Level `0` keeps the extent and the format of the image, so each of its array
+layers is usable, through its own image view, in the same way as an array
+layer of an image with one mip level.
+
+For an image with more than one mip level and several array layers, this
+compatibility of level `0` is per array layer: graphics and compute
+operations access each layer of level `0` through its own image view.
+Unless pname:multiLevelViews is ename:VK_TRUE in the
+<<resources-image-ycbcr-mipmap-properties, {YCbCr} mipmap properties>> of
+the image, an image view that spans the layers of level `0` of an image with
+more than one mip level, such as an image view of type
+ename:VK_IMAGE_VIEW_TYPE_2D_ARRAY, can have only video coding and transfer
+usages, so it cannot be sampled or used as a storage image.
+The reason is the one given in issue 7: texture hardware on some
+implementations derives the spacing of the array layers of an image view
+from its first level, halving the extent with rounding down, and does not
+reproduce the spacing of layers that each hold every level of the chain,
+even for an image view that selects only level `0`.
+Images with one mip level are not affected: their image views can select
+several array layers for any usage.
+--
+
+10) Why are image views that span levels, and mipmapped sampling with a
+    sampler {YCbCr} conversion, reported through the image format query
+    rather than as device features or format features?
++
+--
+*RESOLVED*: Because support for them depends on the format and on how the
+image is created.
+Whether texture hardware can locate the levels and layers of an image view,
+and whether it can select an LOD and reconstruct chroma across levels,
+depends on the number of planes, the subsampling, packed representations and
+the bit depth of the format, and on its tiling.
+It also depends on how the implementation lays out the image, which can:
+depend on the other creation parameters: an image exported with an external
+memory handle type, for example, can: have to keep a layout that its
+importer expects, while an image of the same format and tiling that is not
+exported can: use a layout the texture hardware can address.
+A device feature cannot express any of this, and a format feature, which
+depends only on the format and tiling, cannot express the second part.
+flink:vkGetPhysicalDeviceImageFormatProperties2 is keyed on all of the image
+creation parameters, including the external memory handle type, and
+<<resources-image-creation-limits, Image Creation Limits>> already combine
+its results across every handle type,
+ifdef::VK_EXT_image_drm_format_modifier[]
+DRM format modifier,
+endif::VK_EXT_image_drm_format_modifier[]
+and video profile of an image, as they do for
+slink:VkImageFormatProperties::pname:maxMipLevels.
+Other capabilities that depend on how an image is created are reported the
+same way, for example the number of descriptors a sampled image with {YCbCr}
+conversion uses, in slink:VkSamplerYcbcrConversionImageFormatProperties.
+The capabilities are separate members because an implementation can address
+a range of levels through a per-plane image view, or sample it without
+conversion, for an image whose levels it cannot sample with conversion, and
+because the dimensions such an image view uses are a separate property of
+the texture hardware.
+The valid usage of slink:VkImageViewCreateInfo checks the values that apply
+to the image, its <<resources-image-ycbcr-mipmap-properties, {YCbCr} mipmap
+properties>>.
+--
+
+11) What dimensions does an image view that selects more than one mip level
+    use?
++
+--
+*RESOLVED*: It depends on the texture hardware, and
+pname:preciseLevelDimensions reports which.
+Its <<resources-image-mip-level-sizing-ycbcr-multi-level-views, multi-level
+view dimensions>> are either the dimensions of each level itself, or the
+dimensions the formula for conventional images gives.
+An implementation reports the former, as pname:preciseLevelDimensions, where
+its texture hardware can use the dimensions of each level, for example from
+a table of levels.
+Otherwise they are the conventional dimensions, which texture hardware
+derives when it computes every level of an image view from its first level
+by halving with rounding down, so an implementation can address the levels
+of such a view with a conventional mipmap chain.
+In both cases the reduced-resolution planes have their own dimensions at
+every level, because rounding the plane with the largest dimensions down
+keeps them on the conventional chain of that plane.
+With the conventional dimensions, the plane with the largest dimensions
+differs at a level whose conventional dimension is odd, where it is one
+greater: 135 rows at level 3 of a 1920{times}1080 code:_420 image, against
+134; the two differ by less than one texel of that level.
+That additional row or column, the edge extension, holds a repetition of the
+last row or column of the level.
+The application writes it, through an image view that selects more than one
+mip level, after writing the level, as its reduction pass can do in the same
+dispatch.
+Repeating the edge, rather than leaving the extension undefined, keeps
+filtering at the bottom or right edge of such a level equal to sampling the
+level itself with clamping to its edge, and keeps the extension consistent
+with the reduced-resolution planes, whose last row or column covers it.
+An application that writes the edge extension whenever the precise level
+dimensions are not reported works on both kinds of implementation.
+Copy commands, video coding operations and image views that select one level
+use the dimensions of the level, which never include the edge extension, so
+the well-formed subsampled picture of every level is unchanged.
+--
+
+=== Version History
+
+  * Revision 1, 2026-09-11 (Tony Zlatinski)
+  ** Initial revision

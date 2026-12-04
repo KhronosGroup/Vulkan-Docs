@@ -151,7 +151,6 @@ CHECK_ARRAY_ENUMERATION_RETURN_CODE_EXCEPTIONS = set((
     'vkGetDeviceSubpassShadingMaxWorkgroupSizeHUAWEI',
     'vkCreatePipelineBinariesKHR',
     'vkGetPipelineBinaryDataKHR',
-    'vkConvertCooperativeVectorMatrixNV',
     'vkGetPastPresentationTimingEXT',
     'vkGetSwapchainTimeDomainPropertiesEXT',
 ))

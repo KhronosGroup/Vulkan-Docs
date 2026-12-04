@@ -139,6 +139,63 @@ endif::VK_COMPUTE_VERSION_1_1,VK_KHR_sampler_ycbcr_conversion[]
 ifdef::VK_EXT_fragment_density_map[]
   ** pname:flags contains ename:VK_IMAGE_CREATE_SUBSAMPLED_BIT_EXT
 endif::VK_EXT_fragment_density_map[]
+ifdef::VK_NV_ycbcr_image_mipmaps[]
+  * If the apiext:VK_NV_ycbcr_image_mipmaps extension is supported and image
+    pname:format is one of the <<formats-requiring-sampler-ycbcr-conversion,
+    formats that require a sampler {YCbCr} conversion>>, pname:maxMipLevels
+    may: instead be any value from `1` to the number of levels in the
+    complete mipmap chain, inclusive.
+    A value of [eq]#N# indicates that, when the
+    <<features-ycbcrImageMipmaps, pname:ycbcrImageMipmaps>> feature is
+    enabled, images can: be created with each pname:mipLevels value from `1`
+    through [eq]#N#, subject to the <<resources-image-creation-limits, Image
+    Creation Limits>>, to the number of levels in the complete mipmap chain
+    for the image extent, and to any other valid usage statement
+    constraining pname:mipLevels.
++
+[NOTE]
+====
+For example, an implementation that supports only levels `0` and `1` reports
+pname:maxMipLevels as `2`, while one that supports levels `0` through `2`
+reports it as `3`.
+An application requests the exact number of levels to create with
+slink:VkImageCreateInfo::pname:mipLevels.
+The number of levels in the complete mipmap chain for the requested image
+extent, which is the same as for an image of any other format with that
+extent, as described in <<resources-image-mip-level-sizing-ycbcr>>, is a
+further limit.
+====
+  * If the apiext:VK_NV_ycbcr_image_mipmaps extension is supported and image
+    pname:format is one of the <<formats-requiring-sampler-ycbcr-conversion,
+    formats that require a sampler {YCbCr} conversion>>, pname:maxMipLevels
+    must: be the same for any two supported combinations of image parameters
+    that are identical except for which of
+    ename:VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+    ename:VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+ifdef::VK_BASE_VERSION_1_4,VK_EXT_host_image_copy[]
+    ename:VK_IMAGE_USAGE_HOST_TRANSFER_BIT,
+endif::VK_BASE_VERSION_1_4,VK_EXT_host_image_copy[]
+    ename:VK_IMAGE_USAGE_SAMPLED_BIT, ename:VK_IMAGE_USAGE_STORAGE_BIT,
+    ename:VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, and
+    ename:VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT pname:usage includes, and
+    which of ename:VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT and
+    ename:VK_IMAGE_CREATE_EXTENDED_USAGE_BIT pname:flags includes.
++
+[NOTE]
+====
+Adding or removing transfer, sampled, storage, and color or input attachment
+usages therefore does not change the number of mip levels an image can: be
+created with, whether or not the image also has video coding usages, and
+neither do the flags that <<image-views-plane-view, image views of
+individual planes>> need.
+Every mip level of such an image, level `0` included, is accessible to
+graphics and compute operations through image views that select one mip
+level and one array layer, as described for slink:VkImageViewCreateInfo.
+pname:maxArrayLayers bounds slink:VkImageCreateInfo::pname:arrayLayers
+independently of pname:mipLevels, so the same applies to every array layer
+of an image with more than one array layer.
+====
+endif::VK_NV_ycbcr_image_mipmaps[]
   * pname:maxArrayLayers is the maximum number of array layers.
     pname:maxArrayLayers must: be no less than
     slink:VkPhysicalDeviceLimits::pname:maxImageArrayLayers, except when one
@@ -1041,6 +1098,78 @@ endif::VK_COMPUTE_VERSION_1_4,VK_KHR_maintenance6[]
 include::{generated}/validity/structs/VkSamplerYcbcrConversionImageFormatProperties.adoc[]
 --
 endif::VK_COMPUTE_VERSION_1_1,VK_KHR_sampler_ycbcr_conversion[]
+
+ifdef::VK_NV_ycbcr_image_mipmaps[]
+[open,refpage='VkYcbcrImageMipmapsImageFormatPropertiesNV',desc='Structure specifying how image views can access the mip levels of a {YCbCr} image',type='structs']
+--
+To determine how image views can: access the mip levels of an image with one
+of the <<formats-requiring-sampler-ycbcr-conversion, formats that require a
+sampler {YCbCr} conversion>> and more than one mip level, add a
+slink:VkYcbcrImageMipmapsImageFormatPropertiesNV structure to the
+pname:pNext chain of the slink:VkImageFormatProperties2 structure in a call
+to fname:vkGetPhysicalDeviceImageFormatProperties2.
+
+The sname:VkYcbcrImageMipmapsImageFormatPropertiesNV structure is defined
+as:
+
+include::{generated}/api/structs/VkYcbcrImageMipmapsImageFormatPropertiesNV.adoc[]
+
+  * pname:sType is a elink:VkStructureType value identifying this structure.
+  * pname:pNext is `NULL` or a pointer to a structure extending this
+    structure.
+  * pname:multiLevelViews specifies whether an image view of an image
+    created with these parameters and more than one mip level can: select
+    more than one mip level and more than one array layer for any image view
+    usage.
+    This applies to image views with or without a
+    slink:VkSamplerYcbcrConversionInfo structure in their pname:pNext chain
+    and to <<image-views-plane-view, single-plane image views>>.
+    Such an image view accesses each level with its
+    <<resources-image-mip-level-sizing-ycbcr-multi-level-views, multi-level
+    view dimensions>>.
+  * pname:multiLevelYcbcrConversion specifies whether such an image view
+    with a slink:VkSamplerYcbcrConversionInfo structure in its pname:pNext
+    chain can: select more than one mip level, which are sampled as
+    described in <<textures-image-level-selection, Image Level(s)
+    Selection>>.
+  * pname:preciseLevelDimensions specifies whether such an image view
+    accesses each level with the dimensions of the level itself, as defined
+    in <<resources-image-mip-level-sizing-ycbcr>>, rather than with the
+    dimensions the formula for conventional images gives, so that no level
+    has an edge extension, as described in
+    <<resources-image-mip-level-sizing-ycbcr-multi-level-views, multi-level
+    view dimensions>>.
+
+The values describe images created with the parameters of the query,
+including the external memory handle type in
+slink:VkPhysicalDeviceExternalImageFormatInfo,
+ifdef::VK_EXT_image_drm_format_modifier[]
+the DRM format modifier in
+slink:VkPhysicalDeviceImageDrmFormatModifierInfoEXT,
+endif::VK_EXT_image_drm_format_modifier[]
+ifdef::VK_KHR_video_queue[]
+the video profiles in slink:VkVideoProfileListInfoKHR,
+endif::VK_KHR_video_queue[]
+and the image usage and creation flags, because whether texture hardware can
+address a range of mip levels depends on how the implementation lays out
+such an image, which can: depend on all of them.
+If pname:format does not require a sampler {YCbCr} conversion, or
+slink:VkImageFormatProperties::pname:maxMipLevels is `1`, all three members
+are ename:VK_FALSE.
+If pname:multiLevelYcbcrConversion or pname:preciseLevelDimensions is
+ename:VK_TRUE, pname:multiLevelViews is also ename:VK_TRUE.
+pname:multiLevelYcbcrConversion does not relax any requirement of the
+sampler {YCbCr} conversion or of the image view format; in particular,
+ename:VK_SAMPLER_MIPMAP_MODE_LINEAR requires the image view's
+<<resources-image-view-format-features, format features>> to contain
+ename:VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT.
+
+The values that apply to a particular image are its
+<<resources-image-ycbcr-mipmap-properties, {YCbCr} mipmap properties>>.
+
+include::{generated}/validity/structs/VkYcbcrImageMipmapsImageFormatPropertiesNV.adoc[]
+--
+endif::VK_NV_ycbcr_image_mipmaps[]
 
 ifdef::VK_EXT_descriptor_heap[]
 ifdef::VK_EXT_fragment_density_map[]

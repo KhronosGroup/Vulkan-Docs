@@ -1,0 +1,243 @@
+// Copyright 2026 The Khronos Group Inc.
+//
+// SPDX-License-Identifier: CC-BY-4.0
+
+= VK_EXT_cooperative_vector
+:toc: left
+:docs: https://docs.vulkan.org/spec/latest/
+:refpages: https://docs.vulkan.org/refpages/latest/refpages/source/
+:sectnums:
+ifndef::images[:images: ../images]
+
+This extension adds shading language support for per-invocation
+matrix-vector multiplication and outer-product accumulation.
+It promotes the compatible API functionality of
+`VK_NV_cooperative_vector`, while using the split operations and ordinary
+vector types defined by `SPV_EXT_cooperative_vector`.
+
+== Problem Statement
+
+Several graphics techniques have each shader invocation independently
+evaluate a small neural network, usually a multi-layer perceptron.
+These techniques can benefit from dedicated matrix multiply hardware, but
+need to work in the usual SIMT shader programming model rather than the
+subgroup-wide cooperative programming model of cooperative matrices.
+
+`VK_NV_cooperative_vector` provides this functionality using a dedicated
+cooperative vector type and fused memory and arithmetic instructions.
+Ordinary SPIR-V vector types provide broader general vector functionality,
+and `SPV_EXT_long_vector` extends them with larger and
+specialization-constant component counts.
+There is also value in splitting matrix load from matrix-vector multiply,
+and outer product from accumulation, to more closely match `dx::linalg`.
+
+The Vulkan environment must define supported type combinations, layouts,
+alignment, precision, and robustness behavior for the new instructions.
+
+== Solution Space
+
+The extension uses ordinary SPIR-V vector types, including long vector types
+when `SPV_EXT_long_vector` is enabled, and adds:
+
+  . An abstract matrix type used for a loaded matrix or an outer-product
+    accumulator.
+  . A matrix-load and matrix-vector-multiply instruction pair.
+  . An outer-product and matrix-accumulate instruction pair.
+
+The abstract type contains the matrix component interpretation, dimensions,
+and use. Layout is a constant operand of matrix load and accumulation, and
+transpose is a constant operand of matrix load. This leaves the abstract
+matrix type independent of how its value is loaded from or accumulated to
+memory.
+
+The existing cooperative vector type property query and matrix layout
+conversion commands remain suitable for the EXT operations.
+Their EXT forms are promoted aliases of the NV API where their definitions
+are identical.
+
+== Proposal
+
+=== Features
+
+The extension adds the following feature structure:
+
+[source,c]
+----
+typedef struct VkPhysicalDeviceCooperativeVectorFeaturesEXT {
+    VkStructureType    sType;
+    void*              pNext;
+    VkBool32           cooperativeVector;
+    VkBool32           cooperativeVectorTraining;
+    VkBool32           cooperativeVectorRobustBufferAccess;
+} VkPhysicalDeviceCooperativeVectorFeaturesEXT;
+----
+
+`cooperativeVector` enables the `CooperativeVectorEXT` SPIR-V capability.
+`cooperativeVectorTraining` enables the
+`CooperativeVectorTrainingEXT` SPIR-V capability.
+These fields do not enable the corresponding NV capabilities.
+
+`cooperativeVectorRobustBufferAccess` enables robust buffer access for the
+matrix load and matrix accumulation operations when an
+applicable robust buffer behavior is enabled.
+Support for this feature is required when the extension is advertised, but
+the application can leave it disabled.
+If it is not enabled, Vulkan does not require these accesses to be bounds
+checked.
+
+The EXT feature structure has an additional field and is not an alias of
+`VkPhysicalDeviceCooperativeVectorFeaturesNV`.
+
+=== Type Properties
+
+The following command advertises supported matrix-vector multiply type
+combinations:
+
+[source,c]
+----
+VKAPI_ATTR VkResult VKAPI_CALL vkGetPhysicalDeviceCooperativeVectorPropertiesEXT(
+    VkPhysicalDevice                  physicalDevice,
+    uint32_t*                         pPropertyCount,
+    VkCooperativeVectorPropertiesEXT* pProperties);
+
+typedef struct VkCooperativeVectorPropertiesEXT {
+    VkStructureType       sType;
+    void*                 pNext;
+    VkComponentTypeKHR    inputType;
+    VkComponentTypeKHR    inputInterpretation;
+    VkComponentTypeKHR    matrixInterpretation;
+    VkComponentTypeKHR    biasInterpretation;
+    VkComponentTypeKHR    resultType;
+    VkBool32              transpose;
+} VkCooperativeVectorPropertiesEXT;
+----
+
+The input type, input interpretation, matrix component type, and result type
+of a matrix-vector multiply must all match one reported property entry.
+For a matrix-vector multiply-add, the component type of the bias vector must
+also match `biasInterpretation` in that entry.
+For integer input, bias, and result vectors, the corresponding
+signed-components operands must agree with the signedness reported in that
+entry.
+If a matrix load requests transposition, at least one reported property entry
+with the loaded matrix's component interpretation must support transposition.
+For the EXT SPIR-V instruction, the component type of the bias vector supplies
+its interpretation; there is no separate bias-interpretation operand.
+
+Rows and columns are not added to this structure.
+They are encoded in `OpTypeCooperativeVectorMatrixEXT` and are constrained
+by `maxCooperativeVectorComponents`.
+Layout support is defined by the Vulkan environment rather than enumerated
+for every property entry.
+
+=== Matrix Conversion
+
+The extension retains the host and device matrix conversion commands:
+
+[source,c]
+----
+VKAPI_ATTR VkResult VKAPI_CALL vkConvertCooperativeVectorMatrixEXT(
+    VkDevice                                      device,
+    const VkConvertCooperativeVectorMatrixInfoEXT* pInfo);
+
+VKAPI_ATTR void VKAPI_CALL vkCmdConvertCooperativeVectorMatrixEXT(
+    VkCommandBuffer                               commandBuffer,
+    uint32_t                                      infoCount,
+    const VkConvertCooperativeVectorMatrixInfoEXT* pInfos);
+----
+
+The conversion structures, matrix layout enum, commands, and conversion
+pipeline stage are identical to their NV counterparts.
+The NV names are aliases of the EXT names.
+
+=== Memory Access and Bounds Checking
+
+Matrix loads may read aligned four-byte memory blocks containing matrix
+components, including bytes that do not correspond to matrix components.
+For cooperative vector matrix accesses through a descriptor, the descriptor
+range may be rounded up to a multiple of four bytes.
+Accesses within the aligned range may access memory normally, including
+accesses outside the unaligned descriptor range.
+These permissions apply whether or not bounds checking is enabled.
+
+When `cooperativeVectorRobustBufferAccess` and an applicable robust buffer
+access mode are enabled, an implementation may perform per-component bounds
+checking at a four-byte granularity or check the smallest contiguous byte
+range containing the complete matrix.
+With per-component bounds checking, each four-byte memory block accessed by
+a matrix component is bounds checked against the descriptor range,
+including any rounding described above.
+A matrix component that falls partially or entirely within a four-byte
+memory block not wholly contained in the checked range behaves as if it
+were out of bounds, and each remaining component is accessed normally.
+The same alternatives apply to the destination of an outer-product
+accumulation.
+Physical storage buffer accesses do not have a descriptor range and are not
+made robust by these rules.
+
+=== Element Indices and Stride Units
+
+The EXT shading language functions interpret `matrixElement` as an array
+index, and matrix strides in elements of the corresponding array element
+type. Their SPIR-V pointer operands point directly to the first accessed
+element; the array index is therefore folded into the access-chain instruction
+used to form the pointer. A SPIR-V matrix stride is measured in elements of
+the pointed-to type for a typed pointer and in bytes for an untyped pointer.
+
+This differs from `VK_NV_cooperative_vector`, whose SPIR-V matrix and bias
+instructions have explicit byte-offset operands and whose matrix strides are
+always measured in bytes.
+
+== API Aliases
+
+The following NV names become aliases of the corresponding EXT names:
+
+  * `VkCooperativeVectorPropertiesNV`
+  * `VkPhysicalDeviceCooperativeVectorPropertiesNV`
+  * `VkConvertCooperativeVectorMatrixInfoNV`
+  * `VkCooperativeVectorMatrixLayoutNV` and its enumerants
+  * `VK_COMPONENT_TYPE_SINT8_PACKED_NV`
+  * `VK_COMPONENT_TYPE_UINT8_PACKED_NV`
+  * `vkGetPhysicalDeviceCooperativeVectorPropertiesNV`
+  * `vkConvertCooperativeVectorMatrixNV`
+  * `vkCmdConvertCooperativeVectorMatrixNV`
+  * `VK_PIPELINE_STAGE_2_CONVERT_COOPERATIVE_VECTOR_MATRIX_BIT_NV`
+
+`VkPhysicalDeviceCooperativeVectorFeaturesNV` is not aliased because the
+EXT structure has the additional robustness feature and enables different
+SPIR-V capabilities.
+
+== Example
+
+[source,c]
+----
+restrict buffer MatrixBuffer {
+    uint matrixData[];
+} matrixBuf;
+
+buffer BiasBuffer {
+    vector<float16_t, 32> bias[];
+} biasBuf;
+
+const uint inputDim = 6;
+const uint hiddenDim = 32;
+const uint matrixStride = 4; // uint elements, i.e. 16 bytes
+
+vector<float16_t, inputDim> inputVec = vector<float16_t, inputDim>(float16_t(0));
+
+coopvecmatEXT<gl_ComponentTypeFloat16EXT, hiddenDim, inputDim,
+              gl_MatrixUseA> matrix;
+
+coopVecMatrixLoadEXT(matrix, matrixBuf.matrixData, matrixElement, matrixStride,
+                    gl_CooperativeVectorMatrixLayoutRowMajorEXT, false);
+
+vector<float16_t, hiddenDim> biasVec = biasBuf.bias[biasElement];
+vector<float16_t, hiddenDim> hiddenVec;
+coopVecMatMulAddEXT(hiddenVec, matrix, inputVec, gl_ComponentTypeFloat16EXT,
+                   biasVec);
+----
+
+== Revision History
+
+  * Revision 1, 2026-11-30
+  ** Initial revision

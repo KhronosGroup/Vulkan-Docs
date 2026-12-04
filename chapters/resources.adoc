@@ -1893,7 +1893,13 @@ Creation of images with a format requiring
 be supported unless other parameters meet all of the constraints:
 
   * pname:imageType is ename:VK_IMAGE_TYPE_2D
+ifndef::VK_NV_ycbcr_image_mipmaps[]
   * pname:mipLevels is 1
+endif::VK_NV_ycbcr_image_mipmaps[]
+ifdef::VK_NV_ycbcr_image_mipmaps[]
+  * pname:mipLevels is 1, unless the <<features-ycbcrImageMipmaps,
+    pname:ycbcrImageMipmaps>> feature is enabled
+endif::VK_NV_ycbcr_image_mipmaps[]
   * pname:arrayLayers is 1, unless
 ifdef::VK_EXT_ycbcr_image_arrays[]
     the <<features-ycbcrImageArrays, pname:ycbcrImageArrays>> feature is
@@ -2645,7 +2651,12 @@ ifdef::VK_COMPUTE_VERSION_1_1,VK_KHR_sampler_ycbcr_conversion[]
   * [[VUID-VkImageCreateInfo-format-06410]]
     If the image pname:format is one of the
     <<formats-requiring-sampler-ycbcr-conversion, formats that require a
-    sampler {YCbCr} conversion>>, pname:mipLevels must: be 1
+    sampler {YCbCr} conversion>>,
+ifdef::VK_NV_ycbcr_image_mipmaps[]
+    and the <<features-ycbcrImageMipmaps, pname:ycbcrImageMipmaps>> feature
+    is not enabled,
+endif::VK_NV_ycbcr_image_mipmaps[]
+    pname:mipLevels must: be 1
   * [[VUID-VkImageCreateInfo-format-06411]]
     If the image pname:format is one of the
     <<formats-requiring-sampler-ycbcr-conversion, formats that require a
@@ -2877,18 +2888,6 @@ ifdef::VK_HUAWEI_invocation_mask[]
     If pname:usage includes ename:VK_IMAGE_USAGE_INVOCATION_MASK_BIT_HUAWEI,
     pname:tiling must: be ename:VK_IMAGE_TILING_LINEAR
 endif::VK_HUAWEI_invocation_mask[]
-ifdef::VK_KHR_portability_subset[]
-  * [[VUID-VkImageCreateInfo-imageView2DOn3DImage-04459]]
-    If the `apiext:VK_KHR_portability_subset` extension is enabled, and
-    slink:VkPhysicalDevicePortabilitySubsetFeaturesKHR::pname:imageView2DOn3DImage
-    is ename:VK_FALSE, pname:flags must: not contain
-    ename:VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT
-  * [[VUID-VkImageCreateInfo-multisampleArrayImage-04460]]
-    If the `apiext:VK_KHR_portability_subset` extension is enabled, and
-    slink:VkPhysicalDevicePortabilitySubsetFeaturesKHR::pname:multisampleArrayImage
-    is ename:VK_FALSE, and pname:samples is not ename:VK_SAMPLE_COUNT_1_BIT,
-    then pname:arrayLayers must: be `1`
-endif::VK_KHR_portability_subset[]
 ifdef::VK_BASE_VERSION_1_2,VK_KHR_image_format_list[]
   * [[VUID-VkImageCreateInfo-pNext-06722]]
     If a slink:VkImageFormatListCreateInfo structure was included in the
@@ -5770,6 +5769,14 @@ endif::VK_NV_corner_sampled_image[]
 
 A _complete mipmap chain_ is the full set of mip levels, from the largest
 mip level provided, down to the _minimum mip level size_.
+ifdef::VK_NV_ycbcr_image_mipmaps[]
+
+The dimensions of the mip levels of an image with one of the
+<<formats-requiring-sampler-ycbcr-conversion, formats that require a sampler
+{YCbCr} conversion>> are defined in
+<<resources-image-mip-level-sizing-ycbcr>>, and the formula for conventional
+images does not apply to them.
+endif::VK_NV_ycbcr_image_mipmaps[]
 
 
 ==== Conventional Images
@@ -5800,6 +5807,230 @@ The number of levels in a complete mipmap chain is:
 
 where [eq]#pname:width~0~#, [eq]#pname:height~0~#, and [eq]#pname:depth~0~#
 are the dimensions of the largest (most detailed) mip level, `0`.
+
+
+ifdef::VK_NV_ycbcr_image_mipmaps[]
+[[resources-image-mip-level-sizing-ycbcr]]
+==== Images With Formats Requiring {YCbCr} Conversion
+
+For an image with one of the <<formats-requiring-sampler-ycbcr-conversion,
+formats that require a sampler {YCbCr} conversion>>, the dimensions of each
+mip level are defined in this section, in place of those defined for
+conventional images, so that every level is a complete subsampled picture in
+the format of the image.
+
+For a <<formats-multiplanar,multi-planar format>>, let [eq]#pname:wDiv# be
+the largest of the width divisors, and [eq]#pname:hDiv# the largest of the
+height divisors, that are defined for the planes of the format in
+<<formats-compatible-planes>>.
+For a single-plane format, such as ename:VK_FORMAT_G8B8G8R8_422_UNORM, let
+[eq]#pname:wDiv# and [eq]#pname:hDiv# be the width and height of the
+<<formats-compatibility-classes,texel block extent>> of the format.
+For example, [eq]#pname:wDiv# and [eq]#pname:hDiv# are 2 and 2 for a
+code:_420 format, 2 and 1 for a code:_422 format, and 1 and 1 for a
+code:_444 format.
+
+The dimensions of level `0` are the pname:extent the image was created with.
+The dimensions of each successive mip level, [eq]#n+1#, are:
+
+  {empty}:: [eq]#pname:width~n+1~ = max(pname:wDiv, pname:wDiv {times}
+            {lfloor}{lfloor}pname:width~n~/2{rfloor} / pname:wDiv{rfloor})#
+  {empty}:: [eq]#pname:height~n+1~ = max(pname:hDiv, pname:hDiv {times}
+            {lfloor}{lfloor}pname:height~n~/2{rfloor} / pname:hDiv{rfloor})#
+
+where [eq]#pname:width~n~# and [eq]#pname:height~n~# are the dimensions of
+the next larger mip level, [eq]#n#.
+Each dimension is halved with rounding down, as for conventional images, and
+then rounded down to a multiple of the corresponding divisor, but not below
+the divisor.
+If both divisors are 1, the dimensions are those of a conventional image
+with the same extent.
+
+The dimensions of the plane with the largest dimensions at level [eq]#n# are
+the dimensions of level [eq]#n#.
+For a multi-planar format, the dimensions of each other plane at level
+[eq]#n# are:
+
+  {empty}:: [eq]#pname:planeWidth~n~ = pname:width~n~ / pname:widthDivisor#
+  {empty}:: [eq]#pname:planeHeight~n~ = pname:height~n~ /
+            pname:heightDivisor#
+
+where [eq]#pname:widthDivisor# and [eq]#pname:heightDivisor# are the
+divisors of the width [eq]#w# and height [eq]#h# of the plane with the
+largest dimensions that are defined for that plane in
+<<formats-compatible-planes>>.
+These divisions are exact, because [eq]#pname:width~n~# and
+[eq]#pname:height~n~# are multiples of [eq]#pname:wDiv# and
+[eq]#pname:hDiv#.
+For a single-plane format, level [eq]#n# consists of [eq]#pname:width~n~ /
+pname:wDiv# {times} [eq]#pname:height~n~ / pname:hDiv# texel blocks.
+
+The minimum mip level size is [eq]#pname:wDiv# {times} [eq]#pname:hDiv#.
+
+The number of levels in a complete mipmap chain is the same as for a
+conventional image with the same extent:
+
+  {empty}:: [eq]#{lfloor}log~2~(max(pname:width~0~,
+            pname:height~0~)){rfloor} {plus} 1#
+
+where [eq]#pname:width~0~# and [eq]#pname:height~0~# are the dimensions of
+level `0`.
+The last level of a complete mipmap chain has the minimum mip level size,
+and for some extents the levels before it have that size as well.
+
+Because of the alignment to the divisors, the levels of the plane with the
+largest dimensions of an image with a subsampled format do not, in general,
+form a conventional mipmap chain.
+Every level of an image with one of these formats, level `0` included, and
+every array layer of it, is accessible to graphics and compute operations
+through an image view that selects exactly that one level and one array
+layer, as described for slink:VkImageViewCreateInfo.
+
+[[resources-image-mip-level-sizing-ycbcr-multi-level-views]]
+Through an image view that selects more than one mip level of such an image,
+each level of each plane has its _multi-level view dimensions_.
+If pname:preciseLevelDimensions is ename:VK_TRUE in the image's
+<<resources-image-ycbcr-mipmap-properties, {YCbCr} mipmap properties>>, the
+multi-level view dimensions of every plane are its dimensions at that level,
+as defined above, and no level has an edge extension.
+Otherwise, the multi-level view dimensions of the plane with the largest
+dimensions are the dimensions the formula for conventional images gives for
+the image extent:
+
+  {empty}:: [eq]#max(1, {lfloor}pname:width~0~ / 2^n^{rfloor})# {times}
+            [eq]#max(1, {lfloor}pname:height~0~ / 2^n^{rfloor})#
+
+The multi-level view dimensions of each reduced-resolution plane are its
+dimensions at that level, as defined above, which are also those the formula
+for conventional images gives for that plane.
+These multi-level view dimensions therefore differ from the dimensions of a
+level only in the plane with the largest dimensions, and only in a dimension
+the format subsamples.
+They are one greater where the formula for conventional images gives an odd
+value greater than the divisor, and they are smaller, covering only the
+first row or column of the level, where that formula gives 1.
+
+Where the multi-level view dimensions are one greater, the additional row or
+column is the _edge extension_ of that level of the plane.
+The edge extension holds a repetition of the last row or column of the
+level, which the application writes to it after writing the level, through
+an image view that selects more than one mip level.
+Copy commands, video coding operations, and image views that select one mip
+level neither read nor write the edge extension, and writing a level through
+them does not update it.
+If an image view that selects more than one mip level reads an edge
+extension whose contents are not a repetition of the last row or column of
+its level, the values read from it are undefined:.
+
+[NOTE]
+====
+The conventional multi-level view dimensions are those that texture hardware
+deriving the dimensions of every level of an image view from its first
+level, by halving with rounding down, computes.
+An implementation whose texture hardware can use the dimensions of each
+level reports pname:preciseLevelDimensions instead, and an application that
+needs the dimensions of the levels themselves through an image view that
+selects several levels checks for it.
+Repeating the edge into the edge extension keeps sampling across levels
+consistent with the level itself: the extension reads as the clamped edge of
+the level, which is what sampling at the level's edge with
+ename:VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE returns.
+For example, at level 3 of a 1920{times}1080 image with a code:_420 format,
+an image view that selects one level has a plane with the largest dimensions
+of 240{times}134, and an image view that selects more than one level has
+240{times}134 if the image's {YCbCr} mipmap properties report
+pname:preciseLevelDimensions and 240{times}135 otherwise, whose last row is
+the edge extension, holding a copy of row 133; the reduced-resolution planes
+are 120{times}67 in both.
+====
+
+[NOTE]
+====
+The dimensions of every plane at every level are determined entirely by the
+image extent and format, and can: be computed without querying the
+implementation.
+The dimensions of level `0` are multiples of [eq]#pname:wDiv# and
+[eq]#pname:hDiv#, because the image extent is required to be a multiple of 2
+in each dimension the format subsamples.
+
+At every level, each sample of a reduced-resolution plane corresponds to a
+complete block of texels of the plane with the largest dimensions, 2{times}2
+for a code:_420 format and 2{times}1 for a code:_422 format.
+This is the form in which video codecs represent subsampled pictures; H.264
+and H.265, for example, code code:_420 pictures with even luma dimensions.
+Equivalently, in each dimension the format subsamples, each
+reduced-resolution plane has the dimensions the formula for conventional
+images gives for that plane's own level `0` dimensions, and the plane with
+the largest dimensions is the divisor times that size.
+In such a dimension, the plane with the largest dimensions at each level is
+the dimension the formula for conventional images gives, rounded down to a
+multiple of the divisor, and at least the divisor.
+
+Where halving a dimension of level [eq]#n# gives a value that is not a
+multiple of the divisor, level [eq]#n+1# of the plane with the largest
+dimensions has one row or column less than half of level [eq]#n#.
+The last two rows or columns of that plane at level [eq]#n#, and the last
+row or column of each reduced-resolution plane, then have no counterpart in
+level [eq]#n+1#, as the last row or column of a conventional mip level with
+an odd dimension has none.
+Every texel of level [eq]#n+1# corresponds to two texels of level [eq]#n# in
+each dimension that is halved, so a reduction of level [eq]#n# into level
+[eq]#n+1# reads no texel outside level [eq]#n#.
+
+For example, an image with a code:_420 format and an extent of
+1920{times}1080 has a complete mipmap chain of 11 levels.
+The heights of its levels are 1080, 540, 270, 134, 66, 32, 16, 8, 4, 2, and
+2 in the plane with the largest dimensions, and 540, 270, 135, 67, 33, 16,
+8, 4, 2, 1, and 1 in the reduced-resolution planes.
+The widths are 1920, 960, 480, 240, 120, 60, 30, 14, 6, 2, and 2 in the
+plane with the largest dimensions, and half of those in the
+reduced-resolution planes.
+Level 3 is 240{times}134, where the formula for conventional images gives
+240{times}135, and levels 9 and 10 are 2{times}2, with reduced-resolution
+planes of 1{times}1.
+An image with a code:_420 format and an extent of 1024{times}1024 has
+2{times}2 levels 9 and 10.
+An image with a code:_422 format, which subsamples only the width, and an
+extent of 1920{times}1080 has a level 7 of 14{times}8, with
+reduced-resolution planes of 7{times}8.
+A 1920{times}1080 image with ename:VK_FORMAT_G8B8G8R8_422_UNORM has a level
+7 of 14{times}8 texels, which is 7{times}8 texel blocks.
+
+Level 1 is exactly half of level `0` in each dimension in which level `0` is
+a multiple of twice the divisor.
+In any other dimension in which level `0` is larger than the divisor, level
+1 is one row or column smaller than half of level `0`, rounded up.
+For example, an image with a code:_420 format and an extent of
+1920{times}1090 has a level 1 of 960{times}544, where half of the extent,
+rounded up, is 960{times}545.
+A picture of half the dimensions of level `0`, rounded up, such as a
+half-resolution copy of an input picture that an application provides to
+some video encoders, therefore fits in level 1 only where level `0` is a
+multiple of twice the divisor in each dimension.
+For a code:_420 format, that is a multiple of 4 in both dimensions, as
+1280{times}720, 1920{times}1080, and 3840{times}2160 are.
+An application that needs a picture of half the coded extent of a video
+picture, rounded up, in level 1 can create the image with an extent that is
+such a multiple, for example by padding it to the coding block size, because
+the coded extent of a video picture resource can be smaller than the image
+subresource that holds it.
+
+The chroma sample coordinate adjustments defined in
+<<textures-sampler-YCbCr-conversion>> apply unchanged at every level: an
+image view carries one slink:VkSamplerYcbcrConversion, and the same
+pname:xChromaOffset and pname:yChromaOffset are used at every level it
+selects.
+
+Whether the texel values an application writes into a level are consistent
+with that sample location is the application's responsibility, as it is for
+the contents of any other image.
+Reducing a plane by averaging places each output sample at the centroid of
+its inputs, which reproduces ename:VK_CHROMA_LOCATION_MIDPOINT exactly at
+every level but displaces ename:VK_CHROMA_LOCATION_COSITED_EVEN toward the
+midpoint on each subsampled axis, by an amount which approaches half a luma
+texel of the selected level.
+====
+endif::VK_NV_ycbcr_image_mipmaps[]
 
 
 ifdef::VK_NV_corner_sampled_image[]
@@ -6667,9 +6898,19 @@ The set of _plane view formats_ for the plane is the
 <<formats-compatible-planes, compatible plane format>> and the formats
 <<formats-compatibility-classes, compatible>> with it.
 
+ifndef::VK_NV_ycbcr_image_mipmaps[]
 The _plane view dimensions_ are derived from the dimensions of the
 pname:image in the manner listed for <<formats-compatible-planes,plane
 compatibility>> for the plane.
+endif::VK_NV_ycbcr_image_mipmaps[]
+ifdef::VK_NV_ycbcr_image_mipmaps[]
+The _plane view dimensions_ are the dimensions of that plane at the mip
+level selected by pname:subresourceRange.baseMipLevel, as defined in
+<<resources-image-mip-level-sizing-ycbcr>>.
+For an image view that selects more than one mip level, they are the
+<<resources-image-mip-level-sizing-ycbcr-multi-level-views, multi-level view
+dimensions>> of that plane at that level.
+endif::VK_NV_ycbcr_image_mipmaps[]
 
 [[image-views-plane-promotion]]
 The plane view's aspect mask is considered to be equivalent to
@@ -6715,6 +6956,68 @@ ifdef::VK_KHR_video_queue[]
 When used in a <<video-coding,video coding>> operation, the specified
 <<samplers-YCbCr-conversion,sampler {YCbCr} conversion>> has no effect.
 endif::VK_KHR_video_queue[]
+ifdef::VK_NV_ycbcr_image_mipmaps[]
+
+Every mip level, level `0` included, and every array layer of an image that
+has one of the <<formats-requiring-sampler-ycbcr-conversion, formats that
+require a sampler {YCbCr} conversion>> and more than one mip level is
+accessible to graphics and compute operations through an image view that
+selects exactly that one mip level and one array layer.
+Such an image view can: have any usage the image was created with, under the
+same requirements as an image view of an image with one mip level.
+This applies to image views with or without a
+slink:VkSamplerYcbcrConversionInfo structure in the pname:pNext chain, and
+to image views that select an individual plane as described in
+<<image-views-plane-view,image view creation>>.
+
+[[resources-image-ycbcr-mipmap-properties]]
+The _{YCbCr} mipmap properties_ of an image with one of these formats and
+more than one mip level are three values, pname:multiLevelViews,
+pname:multiLevelYcbcrConversion, and pname:preciseLevelDimensions.
+Each is ename:VK_TRUE if the member of the same name is ename:VK_TRUE in the
+slink:VkYcbcrImageMipmapsImageFormatPropertiesNV structure returned by
+ifdef::VK_BASE_VERSION_1_1,VK_KHR_external_memory[]
+every call to flink:vkGetPhysicalDeviceImageFormatProperties2 that defines
+pname:imageCreateImageFormatPropertiesList in
+<<resources-image-creation-limits, Image Creation Limits>> for the
+parameters the image was created with, with that structure in the
+pname:pNext chain of slink:VkImageFormatProperties2,
+endif::VK_BASE_VERSION_1_1,VK_KHR_external_memory[]
+ifndef::VK_BASE_VERSION_1_1,VK_KHR_external_memory[]
+flink:vkGetPhysicalDeviceImageFormatProperties2 called with parameters equal
+to those the image was created with,
+endif::VK_BASE_VERSION_1_1,VK_KHR_external_memory[]
+and ename:VK_FALSE otherwise.
+They therefore depend on all of the parameters the image was created with,
+including its external memory handle types, as its
+<<resources-image-creation-limits, Image Creation Limits>> do.
+
+An image view of an image with one of these formats and more than one mip
+level selects more than one mip level or more than one array layer only if
+its pname:usage contains no usage other than
+ifdef::VK_KHR_video_queue[]
+the video coding usages of <<video-picture-resources, video picture
+resources>> and
+endif::VK_KHR_video_queue[]
+the transfer usages, or if pname:multiLevelViews is ename:VK_TRUE in the
+image's {YCbCr} mipmap properties, as specified in the valid usage of
+slink:VkImageViewCreateInfo.
+Otherwise, graphics and compute operations access the array layers of each
+level of such an image, level `0` included, through one image view per array
+layer.
+ifdef::VK_KHR_video_queue[]
+For a video coding operation, a video picture resource refers only to the
+image view's pname:subresourceRange.baseMipLevel, irrespective of the image
+view's pname:subresourceRange.levelCount.
+endif::VK_KHR_video_queue[]
+An image view with a slink:VkSamplerYcbcrConversionInfo structure in the
+pname:pNext chain selects several mip levels, to be sampled as described in
+<<textures-image-level-selection, Image Level(s) Selection>>, only if
+pname:multiLevelYcbcrConversion is also ename:VK_TRUE in the image's {YCbCr}
+mipmap properties.
+Image views of an image with one mip level, including image views that
+select several of its array layers, are not affected by these restrictions.
+endif::VK_NV_ycbcr_image_mipmaps[]
 endif::VK_COMPUTE_VERSION_1_1,VK_KHR_sampler_ycbcr_conversion[]
 
 [[resources-image-views-compatibility]]
@@ -7081,6 +7384,46 @@ ifdef::VK_GRAPHICS_VERSION_1_1,VK_KHR_sampler_ycbcr_conversion[]
     pname:format must: be the same used in
     slink:VkSamplerYcbcrConversionCreateInfo::pname:format
 endif::VK_GRAPHICS_VERSION_1_1,VK_KHR_sampler_ycbcr_conversion[]
+ifdef::VK_NV_ycbcr_image_mipmaps[]
+  * [[VUID-VkImageViewCreateInfo-subresourceRange-12570]]
+    If pname:subresourceRange.levelCount is not
+    ename:VK_REMAINING_MIP_LEVELS and is greater than `1`, or if
+    pname:subresourceRange.levelCount is ename:VK_REMAINING_MIP_LEVELS and
+    the remaining number of mip levels is greater than `1`, or if
+    pname:subresourceRange.layerCount is not ename:VK_REMAINING_ARRAY_LAYERS
+    and is greater than `1`, or if pname:subresourceRange.layerCount is
+    ename:VK_REMAINING_ARRAY_LAYERS and the remaining number of layers is
+    greater than `1`, then if pname:image was created with one of the
+    <<formats-requiring-sampler-ycbcr-conversion, formats that require a
+    sampler {YCbCr} conversion>> and a pname:mipLevels value greater than
+    `1`, and pname:multiLevelViews is ename:VK_FALSE in the image's
+    <<resources-image-ycbcr-mipmap-properties, {YCbCr} mipmap properties>>,
+    pname:usage must: not include bits other than
+ifdef::VK_KHR_video_decode_queue[]
+    ename:VK_IMAGE_USAGE_VIDEO_DECODE_DST_BIT_KHR,
+    ename:VK_IMAGE_USAGE_VIDEO_DECODE_DPB_BIT_KHR,
+endif::VK_KHR_video_decode_queue[]
+ifdef::VK_KHR_video_encode_queue[]
+    ename:VK_IMAGE_USAGE_VIDEO_ENCODE_SRC_BIT_KHR,
+    ename:VK_IMAGE_USAGE_VIDEO_ENCODE_DPB_BIT_KHR,
+endif::VK_KHR_video_encode_queue[]
+ifdef::VK_BASE_VERSION_1_4,VK_EXT_host_image_copy[]
+    ename:VK_IMAGE_USAGE_HOST_TRANSFER_BIT,
+endif::VK_BASE_VERSION_1_4,VK_EXT_host_image_copy[]
+    ename:VK_IMAGE_USAGE_TRANSFER_SRC_BIT, or
+    ename:VK_IMAGE_USAGE_TRANSFER_DST_BIT
+  * [[VUID-VkImageViewCreateInfo-image-12571]]
+    If pname:image was created with one of the
+    <<formats-requiring-sampler-ycbcr-conversion, formats that require a
+    sampler {YCbCr} conversion>> and a pname:mipLevels value greater than
+    `1`, the pname:pNext chain includes a slink:VkSamplerYcbcrConversionInfo
+    structure, and pname:subresourceRange.levelCount is not
+    ename:VK_REMAINING_MIP_LEVELS and is greater than `1`, or is
+    ename:VK_REMAINING_MIP_LEVELS and the remaining number of mip levels is
+    greater than `1`, pname:multiLevelYcbcrConversion must: be ename:VK_TRUE
+    in the image's <<resources-image-ycbcr-mipmap-properties, {YCbCr} mipmap
+    properties>>
+endif::VK_NV_ycbcr_image_mipmaps[]
   * [[VUID-VkImageViewCreateInfo-image-01020]]
     If pname:image is non-sparse then the image
 ifdef::VK_BASE_VERSION_1_1,VK_KHR_sampler_ycbcr_conversion[]
@@ -7269,19 +7612,6 @@ endif::VK_BASE_VERSION_1_1,VK_KHR_maintenance2[]
     If pname:viewType is ename:VK_IMAGE_VIEW_TYPE_CUBE_ARRAY and
     pname:subresourceRange.layerCount is ename:VK_REMAINING_ARRAY_LAYERS,
     the remaining number of layers must: be a multiple of `6`
-ifdef::VK_KHR_portability_subset[]
-  * [[VUID-VkImageViewCreateInfo-imageViewFormatSwizzle-04465]]
-    If the `apiext:VK_KHR_portability_subset` extension is enabled, and
-    slink:VkPhysicalDevicePortabilitySubsetFeaturesKHR::pname:imageViewFormatSwizzle
-    is ename:VK_FALSE, all elements of pname:components must: have the
-    <<resources-image-views-identity-mappings,identity swizzle>>
-  * [[VUID-VkImageViewCreateInfo-imageViewFormatReinterpretation-04466]]
-    If the `apiext:VK_KHR_portability_subset` extension is enabled, and
-    slink:VkPhysicalDevicePortabilitySubsetFeaturesKHR::pname:imageViewFormatReinterpretation
-    is ename:VK_FALSE, the elink:VkFormat in pname:format must: not contain
-    a different number of components, or a different number of bits in each
-    component, than the format of the sname:VkImage in pname:image
-endif::VK_KHR_portability_subset[]
 ifdef::VKSC_VERSION_1_0[]
   * [[VUID-VkImageViewCreateInfo-subresourceRange-05064]]
     If pname:subresourceRange.levelCount is not
@@ -9949,10 +10279,15 @@ ray traversal and
 endif::VK_KHR_ray_tracing_pipeline,VK_KHR_ray_query[]
 acceleration structure building.
 
+[[acceleration-structure-device-address]]
+The value returned by this command is the _acceleration structure device
+address_ of the acceleration structure.
+
 ifdef::VK_KHR_device_address_commands[]
 If the acceleration structure was created with
 flink:vkCreateAccelerationStructure2KHR, the return value will be the same
-address as pname:addressRange.address.
+address as pname:addressRange.address, and applications do not need to call
+this command to obtain its acceleration structure device address.
 endif::VK_KHR_device_address_commands[]
 
 If the acceleration structure was created with

@@ -1,0 +1,121 @@
+// Copyright 2026 The Khronos Group Inc.
+//
+// SPDX-License-Identifier: CC-BY-4.0
+
+= VK_EXT_shader_early_and_late_fragment_tests
+:toc: left
+:docs: https://docs.vulkan.org/spec/latest/
+:refpages: https://docs.vulkan.org/refpages/latest/refpages/source/
+:sectnums:
+
+This document proposes a new SPIR-V execution mode that lets a fragment shader with side effects still allow early depth and stencil tests, so occluded fragments can be dropped before they are shaded.
+
+
+== Problem Statement
+
+If a fragment shader has no side effects, the implementation can test depth and stencil before the shader and skip shading for fragments that are hidden.
+
+Once a shader writes to storage resources (images, buffers, or atomics), this is no longer allowed.
+The specification requires those writes to always happen, so the implementation must shade every fragment and test depth and stencil afterwards.
+
+Many effects do not need this guarantee.
+For example, an overdraw counter or other best-effort write does not care whether a hidden fragment added its value.
+For these shaders, shading every fragment is wasted work, and hardware that could reject hidden fragments early is not allowed to.
+
+Applications have no portable way to relax this.
+`VK_AMD_shader_early_and_late_fragment_tests` allows it, but only on one vendor, so engines that run everywhere cannot use it.
+
+
+== Solution Space
+
+Whether the writes of a dropped fragment matter depends on the shader, so the choice belongs in the shader, not in pipeline state.
+A SPIR-V execution mode keeps the choice next to the code that relies on it, and matches how the AMD extension already does it.
+
+The mode only relaxes a rule.
+An implementation that cannot take advantage of it stays correct by treating it as normal late testing, so a tool or layer can drop the mode when it is not supported.
+
+
+== Proposal
+
+=== New Vulkan feature
+
+[source,c]
+----
+typedef struct VkPhysicalDeviceShaderEarlyAndLateFragmentTestsFeaturesEXT {
+    VkStructureType    sType;
+    void*              pNext;
+    VkBool32           shaderEarlyAndLateFragmentTests;
+} VkPhysicalDeviceShaderEarlyAndLateFragmentTestsFeaturesEXT;
+----
+
+`shaderEarlyAndLateFragmentTests` indicates that the implementation supports the `EarlyAndLateFragmentTestsEXT` execution mode.
+
+
+=== SPIR-V
+
+This extension adds the SPIR-V extension
+`SPV_EXT_shader_early_and_late_fragment_tests`, which defines one new execution
+mode, `EarlyAndLateFragmentTestsEXT` (fragment shaders only). It works like
+`EarlyFragmentTests` but is also allowed in shaders that have side effects.
+No new capability or instruction is added.
+
+
+=== GLSL changes
+
+A new GLSL extension, `GL_EXT_shader_early_and_late_fragment_tests`, adds a
+fragment-shader layout qualifier that maps to the new execution mode:
+
+[source,glsl]
+----
+#extension GL_EXT_shader_early_and_late_fragment_tests : require
+
+layout(early_and_late_fragment_tests_ext) in;
+----
+
+
+=== Example usage
+
+A fragment shader that keeps a per-pixel overdraw counter (a storage write) but
+still lets occluded fragments be culled before it runs:
+
+[source,glsl]
+----
+#version 450
+#extension GL_EXT_shader_early_and_late_fragment_tests : require
+
+layout(early_and_late_fragment_tests_ext) in;
+
+layout(set = 0, binding = 0, r32ui) uniform uimage2D overdrawCounter;
+layout(location = 0) out vec4 outColor;
+
+void main() {
+    imageAtomicAdd(overdrawCounter, ivec2(gl_FragCoord.xy), 1u);
+    outColor = vec4(1.0, 0.5, 0.25, 1.0);
+}
+----
+
+
+== Issues
+
+=== Should an implementation advertise this if it cannot use it?
+
+Only implementations that benefit from the mode should expose the feature.
+Because the mode only relaxes a rule, an implementation that advertises it but has no special hardware path may treat it as normal late testing, as long as results stay correct.
+
+=== How does this relate to VK_AMD_shader_early_and_late_fragment_tests?
+
+This is the multi-vendor version of the core AMD capability.
+The feature and behavior are the same; the differences are the `EXT` name and that this extension does not add the AMD stencil-reference comparison execution modes.
+The `EarlyAndLateFragmentTestsEXT` execution mode *may* still be used together with `StencilRefReplacingEXT`, but does not require a stencil-reference comparison execution mode, so an implementation that supports shader stencil-reference replacement can retain that functionality.
+An implementation *may* support both, and portable shaders should prefer the `EXT` form.
+
+
+== Dependencies
+
+* Requires Vulkan 1.1
+
+
+== References
+
+* `SPV_EXT_shader_early_and_late_fragment_tests` SPIR-V extension specification
+* `GLSL_EXT_shader_early_and_late_fragment_tests` GLSL extension specification

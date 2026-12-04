@@ -62,6 +62,26 @@ class DynamicStateOutputGenerator(BaseGenerator):
         if not reqs:
             return [], []
 
+        # Drop an extension whose requirements (itself plus its depends) include those of another:
+        # it can only be enabled when the other is, so it adds nothing to the OR. Without this, an
+        # extension which merely lists the command in a conditional <require depends="..."> block
+        # makes the condition true in builds where the command itself is not defined.
+        needed = {}
+        for ext, dep in reqs.items():
+            needed[ext] = {ext}
+            if dep:
+                needed[ext].update(dep.split('+'))
+
+        kept = {}
+        for ext, dep in reqs.items():
+            redundant = False
+            for other in reqs:
+                if other != ext and needed[other] <= needed[ext]:
+                    redundant = True
+            if not redundant:
+                kept[ext] = dep
+        reqs = kept
+
         exts = sorted(list(reqs.keys()))
         if exts == ['VK_VERSION_1_0']:
             return [], []
