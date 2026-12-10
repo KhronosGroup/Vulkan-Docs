@@ -1,0 +1,160 @@
+// Copyright 2026 The Khronos Group Inc.
+//
+// SPDX-License-Identifier: CC-BY-4.0
+
+include::{generated}/meta/{refprefix}VK_NV_video_encode_rate_limited_quantization_map.adoc[]
+
+=== Other Extension Metadata
+
+*Last Modified Date*::
+    2026-12-04
+*IP Status*::
+    No known IP claims.
+*Contributors*::
+  - Tony Zlatinski, NVIDIA
+
+=== Description
+
+This extension builds upon the `apiext:VK_KHR_video_encode_quantization_map`
+extension by enabling the application to mark a
+<<encode-quantization-delta-map,quantization delta map>> as
+<<encode-rate-limited-quantization-delta-map,rate-limited>>.
+
+The delta values of a quantization delta map are added to the quantization
+parameter values determined by rate control, and the result is clamped only
+to the minimum and maximum values of the applied rate control layer and of
+the video profile.
+This is what an application needs when the delta values express its
+requirements, for example for regions of interest.
+When the delta values are the result of an analysis of the picture content,
+such as adaptive quantization performed by the application, they are
+guidance relative to the decisions of rate control, and applying them
+exactly can move the size of the encoded picture away from the size that
+rate control chose.
+For example, a large negative delta value applied when rate control has
+already raised the quantization parameter values to the top of their range
+spends bits that rate control cannot recover, so the encoded bitstream
+exceeds the configured bitrate, and a map whose negative and positive delta
+values are designed to balance each other no longer does so when only the
+delta values of one sign are limited.
+
+A rate-limited quantization delta map allows the implementation to attenuate
+a delta value of either sign toward zero, as far as its rate control
+algorithm requires.
+The implementation never reverses or exceeds a delta value, and the order of
+the resulting quantization parameter values across delta values is
+preserved.
+Implementations report per video profile the signs of the delta values that
+they limit; delta values of other signs, and all delta values when rate
+control is disabled, are applied as for any other quantization delta map.
+
+include::{generated}/interfaces/VK_NV_video_encode_rate_limited_quantization_map.adoc[]
+
+=== Issues
+
+1) Why is a rate-limited quantization delta map not expressed as an
+<<encode-emphasis-map,emphasis map>>?
+
+*RESOLVED*: Emphasis maps carry unsigned relative importance values that the
+implementation maps to quantization parameter values with an
+implementation-defined function.
+The results of adaptive quantization are signed quantization parameter
+offsets, and applications that produce them need the offsets to be applied
+as specified wherever rate control can afford them.
+A rate-limited quantization delta map keeps the delta map semantics and only
+allows the implementation to attenuate delta values that rate control cannot
+afford.
+
+2) Why is the property specified per video encode operation and not at video
+session creation?
+
+*RESOLVED*: Whether the delta values are requirements or guidance is a
+property of the map content, which can differ from picture to picture of the
+same video session, for example when an application switches between maps
+derived from regions of interest and maps produced by adaptive quantization.
+No implementation resources depend on it.
+
+3) Does this extension define how much an implementation limits the delta
+values?
+
+*RESOLVED*: No.
+The limit depends on the state of the implementation's rate control
+algorithm.
+The extension bounds the result instead: the resulting quantization
+parameter value lies between the value determined before the delta value was
+added and that value plus the delta value, a delta value of a sign not
+reported in
+slink:VkVideoEncodeRateLimitedQuantizationMapCapabilitiesNV::pname:rateLimitedDeltaFlags
+is applied exactly, and the order of the resulting values across delta
+values is preserved.
+
+4) What does a rate-limited quantization delta map do when rate control is
+disabled?
+
+*RESOLVED*: Nothing beyond what a quantization delta map does.
+With ename:VK_VIDEO_ENCODE_RATE_CONTROL_MODE_DISABLED_BIT_KHR there is no
+bitrate target to protect, so the delta values are applied exactly.
+
+5) Do applications need to check
+slink:VkVideoEncodeRateLimitedQuantizationMapCapabilitiesNV::pname:rateLimitedDeltaFlags
+before marking a quantization delta map as rate-limited?
+
+*RESOLVED*: No.
+A rate-limited quantization delta map can be used with any video encode
+profile that supports quantization delta maps when the
+<<features-videoEncodeRateLimitedQuantizationMap,
+pname:videoEncodeRateLimitedQuantizationMap>> feature is enabled.
+If pname:rateLimitedDeltaFlags is `0` for the video profile, the map is
+applied as a quantization delta map that is not rate-limited, so an
+application can mark its adaptive quantization maps as rate-limited without
+a per-profile code path.
+
+6) Where is slink:VkVideoEncodeRateLimitedQuantizationMapInfoNV chained?
+
+*RESOLVED*: It extends slink:VkVideoEncodeInfoKHR only.
+A pname:pNext chain is a single list that implementations search as a whole,
+so the position of the structure in the chain does not matter, also relative
+to slink:VkVideoEncodeQuantizationMapInfoKHR, and the existing rule that
+each structure type appears at most once in a pname:pNext chain applies to
+it.
+The structure is ignored unless the video encode operation uses a
+quantization delta map, so an application can keep it in the pname:pNext
+chain of slink:VkVideoEncodeInfoKHR independently of whether a map is used.
+
+7) Why may positive delta values be limited?
+
+*RESOLVED*: Applications can design the negative and positive delta values
+of a map to balance each other, so that the map redistributes bits inside
+the picture without changing the size of the encoded picture that rate
+control chose.
+If only the negative delta values of such a map were limited, for example a
+map using delta values of -10 and +10 with the negative ones limited to -5,
+the positive delta values would dominate and the encoded picture would
+typically be smaller than rate control intended.
+Attenuating delta values of both signs lets rate control keep that balance.
+Implementations report the signs they may: limit in
+slink:VkVideoEncodeRateLimitedQuantizationMapCapabilitiesNV::pname:rateLimitedDeltaFlags,
+so an implementation that only needs to limit negative delta values reports
+only
+ename:VK_VIDEO_ENCODE_RATE_LIMITED_QUANTIZATION_MAP_LIMIT_NEGATIVE_DELTAS_BIT_NV.
+
+8) Can an implementation ignore a rate-limited quantization delta map?
+
+*RESOLVED*: The bounds allow an implementation to attenuate every delta
+value of a reported sign to zero.
+Implementations are expected to limit delta values only as far as their rate
+control algorithm requires, so that the relative pattern of the map still
+takes effect, and marking a map as rate-limited is an explicit choice that
+the application makes for each map; maps that are not rate-limited keep the
+exact semantics of quantization delta maps.
+Requiring the implementation to scale all delta values of a map by a common
+factor would keep their relative magnitudes before rounding to integer
+values, but would not by itself prevent ignoring the map, since a factor of
+zero, or rounding of small scaled values, attenuates delta values to zero.
+It would also exclude implementations that limit the delta value of each
+block separately, so the extension does not require it.
+
+=== Version History
+
+  * Revision 1, 2026-10-08 (Tony Zlatinski)
+  ** Initial revision

@@ -1,0 +1,390 @@
+// Copyright 2021-2026 The Khronos Group Inc.
+//
+// SPDX-License-Identifier: CC-BY-4.0
+
+= VK_NV_application_driver_state
+:toc: left
+:sectnums:
+
+This extension provides a mechanism to capture and restore implementation-defined
+driver state associated with a Vulkan application.
+
+The captured state is represented as an opaque binary blob whose contents and
+format are implementation-defined.
+
+This functionality is primarily intended for capture and replay tools that need
+to reproduce driver compilation and optimization behavior observed during an
+original run.
+
+== Problem Statement
+
+Modern drivers employ adaptive compilation techniques and maintain internal
+heuristics that evolve during execution or across driver versions.
+
+While these mechanisms improve performance, they introduce non-determinism in
+capture and replay workflows.
+
+Replay runs may produce different results even when the Vulkan API command
+stream is identical, including:
+
+* different shader variants
+* different pipeline binaries
+* different internal scheduling or compilation decisions
+
+This occurs because the replay environment lacks the internal driver state that
+influenced the original execution.
+
+Capture and replay tools therefore require a mechanism to snapshot and restore
+per-application driver state.
+
+== Solution Space
+
+Expose an implementation-defined snapshot of driver state associated with a
+specific physical device.
+
+This snapshot may be captured by tools and later restored to the physical device
+before device creation, reproducing the driver environment present during the
+original run.
+
+== Proposal
+
+=== Overview
+
+`VK_NV_application_driver_state` introduces a mechanism to capture and restore
+implementation-defined driver state associated with a Vulkan application.
+
+Driver state is captured as an opaque binary blob associated with a physical
+device. The blob may later be restored to a physical device before device
+creation to reproduce the driver environment present during the original run.
+
+Restoring this state allows the driver to reconstruct internal heuristics before
+performing operations such as shader compilation or pipeline creation.
+
+Restored driver state is scoped to the physical device within the current
+instance. Restored state must be released by the implementation when the
+instance is destroyed. Restoring driver state must not modify global driver
+caches or affect other applications or other instances within the same process.
+
+=== Extension Type
+
+Instance extension.
+
+Feature and property discovery occur at the physical-device level.
+
+State capture and restoration are performed using commands operating on
+`VkPhysicalDevice`.
+
+=== Dependencies
+
+Requires:
+
+* Vulkan 1.2
+* `VK_KHR_get_physical_device_properties2`
+
+=== Interactions
+
+This extension interacts with but does not require:
+
+* `VK_EXT_tooling_info`
+* `VK_EXT_pipeline_creation_feedback`
+* `VK_KHR_pipeline_library`
+* `VK_EXT_shader_object`
+* `VK_EXT_pipeline_properties`
+
+This functionality complements the pipeline caching mechanisms provided by
+`VkPipelineCache`.
+
+Pipeline caches store compiled pipeline artifacts, while application driver
+state captures internal driver heuristics that may influence compilation
+behavior.
+
+=== New Constants
+
+[source,c]
+----
+#define VK_NV_APPLICATION_DRIVER_STATE_SPEC_VERSION 1
+#define VK_NV_APPLICATION_DRIVER_STATE_EXTENSION_NAME "VK_NV_application_driver_state"
+
+#define VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_APPLICATION_DRIVER_STATE_FEATURES_NV   1000432000
+#define VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_APPLICATION_DRIVER_STATE_PROPERTIES_NV 1000432001
+#define VK_STRUCTURE_TYPE_APPLICATION_DRIVER_STATE_RESTORE_INFO_NV               1000432002
+
+#define VK_ERROR_INCOMPATIBLE_APPLICATION_DRIVER_STATE_NV ((VkResult)-1000432000)
+----
+
+=== New Structures
+
+[source,c]
+----
+typedef struct VkPhysicalDeviceApplicationDriverStateFeaturesNV {
+    VkStructureType sType;
+    void* pNext;
+    VkBool32 applicationDriverState;
+} VkPhysicalDeviceApplicationDriverStateFeaturesNV;
+----
+
+*Extends*: `VkPhysicalDeviceFeatures2`
+
+If `applicationDriverState` is `VK_TRUE`, the implementation supports capturing
+and restoring application driver state. Applications query this via
+`vkGetPhysicalDeviceFeatures2`.
+
+[source,c]
+----
+typedef struct VkPhysicalDeviceApplicationDriverStatePropertiesNV {
+    VkStructureType sType;
+    void* pNext;
+    uint8_t driverStateCompatUUID[VK_UUID_SIZE];
+} VkPhysicalDeviceApplicationDriverStatePropertiesNV;
+----
+
+*Extends*: `VkPhysicalDeviceProperties2`
+
+`driverStateCompatUUID` identifies an implementation-defined compatibility class
+for driver state snapshots.
+
+Implementations may maintain the same UUID across multiple driver versions if
+the internal driver state format remains compatible. Implementations must
+change the UUID when compatibility is broken.
+
+[source,c]
+----
+typedef struct VkApplicationDriverStateRestoreInfoNV {
+    VkStructureType sType;
+    const void* pNext;
+    size_t restoreDataSize;
+    const void* pRestoreData;
+} VkApplicationDriverStateRestoreInfoNV;
+----
+
+This structure provides a captured driver state blob to
+`vkRestoreApplicationDriverStateNV`.
+
+=== New Commands
+
+==== Capturing State
+
+[source,c]
+----
+VkResult vkGetApplicationDriverStateDataNV(
+    VkPhysicalDevice physicalDevice,
+    size_t* pDataSize,
+    void* pData);
+----
+
+`vkGetApplicationDriverStateDataNV` returns an opaque blob representing
+implementation-defined driver state associated with the specified physical
+device and the current application. The application identity is
+implementation-defined and may be derived from `VkApplicationInfo` provided at
+instance creation, the process name, or other platform-specific mechanisms.
+
+The standard two-call pattern applies:
+
+1. Call with `pData` set to `NULL` to query the required size.
+2. Allocate sufficient memory.
+3. Call again to retrieve the blob.
+
+If the provided buffer is smaller than the required size, nothing is written
+to the buffer and `VK_ERROR_NOT_ENOUGH_SPACE_KHR` is returned. The required
+size is still written to `pDataSize`.
+
+If the implementation has no applicable driver state, `pDataSize` is set to
+zero and `VK_SUCCESS` is returned. A zero-length blob is valid and may be
+passed to `vkRestoreApplicationDriverStateNV`, which treats it as a no-op and
+returns `VK_SUCCESS`.
+
+The returned blob may be stored by tools and restored during a later execution.
+
+==== Restoring State
+
+[source,c]
+----
+VkResult vkRestoreApplicationDriverStateNV(
+    VkPhysicalDevice physicalDevice,
+    const VkApplicationDriverStateRestoreInfoNV* pRestoreInfo);
+----
+
+`vkRestoreApplicationDriverStateNV` restores previously captured driver state
+to the specified physical device.
+
+After a successful call, the driver reconstructs internal heuristics from the
+provided blob. All subsequent `vkCreateDevice` calls for this physical device
+within the current instance will observe the restored state.
+
+=== Capture Workflow
+
+Applications or tools capture driver state by calling
+`vkGetApplicationDriverStateDataNV`.
+
+Capture tools should store the returned blob together with the corresponding
+`driverStateCompatUUID` retrieved from
+`VkPhysicalDeviceApplicationDriverStatePropertiesNV`.
+
+Capture tools should capture one driver state blob for each physical device used
+by the application.
+
+=== Capture Timing
+
+`vkGetApplicationDriverStateDataNV` may be called at any time after instance
+creation and physical device enumeration.
+
+The returned blob is a snapshot of the driver's current internal state for the
+application and the specified physical device at the time of the call. This
+snapshot may reflect state changes caused by operations performed during the
+current session.
+
+For deterministic replay workflows, capture tools should capture driver state
+as early as practical, before performing operations that may modify internal
+driver state, including:
+
+* shader module creation
+* pipeline compilation
+* pipeline library creation
+* shader object creation
+
+=== Restore Workflow
+
+Restore tools should restore driver state separately for each physical device
+used by the application. To restore captured state for a given physical device:
+
+1. Create an instance and enumerate physical devices.
+2. Query `driverStateCompatUUID` from
+   `VkPhysicalDeviceApplicationDriverStatePropertiesNV` for the target physical
+   device.
+3. Compare the UUID against the value stored alongside the captured blob.
+4. If the UUIDs match, call `vkRestoreApplicationDriverStateNV` with the blob.
+5. Repeat steps 2-4 for each physical device used by the application.
+6. Proceed with `vkCreateDevice`.
+
+=== Restore Timing
+
+`vkRestoreApplicationDriverStateNV` must not be called after any
+`vkCreateDevice` call for the specified physical device.
+
+`vkRestoreApplicationDriverStateNV` must not be called more than once per
+physical device per instance lifetime.
+
+=== Compatibility Rules
+
+A captured driver state blob is compatible with a physical device if the
+`driverStateCompatUUID` stored alongside the blob matches the value reported by
+`VkPhysicalDeviceApplicationDriverStatePropertiesNV`.
+
+Applications should compare the UUID before calling
+`vkRestoreApplicationDriverStateNV` to avoid unnecessary errors.
+
+If the blob is incompatible, `vkRestoreApplicationDriverStateNV` must return
+`VK_ERROR_INCOMPATIBLE_APPLICATION_DRIVER_STATE_NV`. The physical device must
+remain in its default state and the application may proceed with device
+creation without restored state.
+
+The compatibility UUID represents an implementation-defined compatibility
+domain for driver state snapshots.
+
+Driver state blobs are not portable across vendors.
+
+=== Host Synchronization
+
+* The application must externally synchronize calls to
+  `vkRestoreApplicationDriverStateNV` for the same `physicalDevice`.
+* The application must externally synchronize calls to
+  `vkRestoreApplicationDriverStateNV` and `vkCreateDevice` for the same
+  `physicalDevice`.
+
+=== Error Codes
+
+`vkGetApplicationDriverStateDataNV` may return:
+
+* `VK_SUCCESS`
+* `VK_ERROR_NOT_ENOUGH_SPACE_KHR`
+* `VK_ERROR_OUT_OF_HOST_MEMORY`
+* `VK_ERROR_OUT_OF_DEVICE_MEMORY`
+* `VK_ERROR_FEATURE_NOT_PRESENT`
+
+`vkRestoreApplicationDriverStateNV` may return:
+
+* `VK_SUCCESS`
+* `VK_ERROR_INCOMPATIBLE_APPLICATION_DRIVER_STATE_NV`
+* `VK_ERROR_OUT_OF_HOST_MEMORY`
+* `VK_ERROR_OUT_OF_DEVICE_MEMORY`
+* `VK_ERROR_FEATURE_NOT_PRESENT`
+* `VK_ERROR_INITIALIZATION_FAILED`
+
+=== Security and Privacy
+
+Implementations must not include application-provided shader source code,
+SPIR-V modules, or other user data in driver state blobs.
+
+Implementations must not include information from other applications in the
+blob. The blob must contain only state associated with the current application
+and the specified physical device.
+
+Implementations may include internal driver representations or metadata
+required to reproduce compilation or optimization behavior.
+
+Implementations should include integrity checks sufficient to detect corrupted
+or tampered blobs. If integrity validation fails during restore, the
+implementation must return `VK_ERROR_INCOMPATIBLE_APPLICATION_DRIVER_STATE_NV`.
+
+=== Capture/Replay Tools
+
+This extension is designed for use by capture/replay tools such as
+GFXReconstruct and similar frameworks.
+
+During capture, tools should call `vkGetApplicationDriverStateDataNV` as early
+as possible after physical device enumeration and store the blob alongside the
+trace.
+
+During replay, tools should call `vkRestoreApplicationDriverStateNV` before
+any `vkCreateDevice` to ensure the driver has the same internal state as during
+the original capture.
+
+Tools that already intercept `vkCreateDevice` should insert the restore call
+before forwarding the device creation to the driver.
+
+== Issues
+
+=== What level of determinism does restoring driver state guarantee?
+
+Restoring driver state is intended to reproduce the application profile and
+internal heuristics the driver had during the original execution. This
+includes settings such as shader compilation strategies, tuning parameters,
+and optimization profiles that the driver maintains per-application.
+
+However, restoring driver state does not guarantee bit-exact reproduction of
+shader variants or pipeline binaries. Other factors outside the scope of this
+extension -- such as OS state, hardware stepping, thermal conditions, or
+concurrent workloads -- may still influence driver behavior.
+
+The guarantee is that the driver will use the same application profile and
+heuristic configuration as during the original capture. This is a best-effort
+mechanism that significantly improves replay determinism without requiring
+implementations to achieve exact reproducibility.
+
+=== What does `vkGetApplicationDriverStateDataNV` return after a successful restore?
+
+If `vkRestoreApplicationDriverStateNV` has been successfully called for a
+physical device, a subsequent call to `vkGetApplicationDriverStateDataNV` for
+the same physical device must return a blob representing the current driver
+state, which includes the restored state. The returned blob may not be
+byte-for-byte identical to the originally restored blob, as the implementation
+may incorporate additional state accumulated since the restore.
+
+=== How do multiple instances within the same process interact?
+
+Each `VkInstance` has an independent view of restored driver state. Restoring
+state for a physical device in one instance must not affect the state observed
+by another instance, even if both instances reference the same underlying
+hardware.
+
+Implementations must maintain per-instance isolation of restored driver state.
+The underlying driver may achieve this by scoping the restored application
+profile to the instance rather than to the process-global physical device
+state.
+
+=== How does this extension interact with device groups?
+
+Capture and restore are per-physical-device operations. When using
+`VkDeviceGroupDeviceCreateInfo`, the tool captures and restores driver state
+for each physical device in the group individually before calling
+`vkCreateDevice`.

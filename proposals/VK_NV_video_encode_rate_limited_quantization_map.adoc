@@ -1,0 +1,399 @@
+// Copyright 2026 The Khronos Group Inc.
+//
+// SPDX-License-Identifier: CC-BY-4.0
+
+= VK_NV_video_encode_rate_limited_quantization_map
+:toc: left
+:docs: https://docs.vulkan.org/spec/latest/
+:refpages: https://docs.vulkan.org/refpages/latest/refpages/source/
+:sectnums:
+
+This extension lets an application mark a quantization delta map as rate-limited: its delta values
+are guidance relative to the decisions of rate control, such as the results of adaptive
+quantization performed by the application, and the implementation may attenuate a delta of either
+sign toward zero where its rate control algorithm cannot afford it. Without it, every
+quantization delta map is an explicit offset that the implementation applies exactly, whatever it
+costs in bitrate.
+
+
+== Problem Statement
+
+`VK_KHR_video_encode_quantization_map` gives applications two kinds of quantization maps:
+
+  * A *quantization delta map* holds signed offsets. With rate control enabled, the offset of a
+    block is added to the quantization parameter (QP) value that rate control determined, and the
+    result is clamped only to the minimum and maximum QP values of the applied rate control layer
+    and of the video profile (the codec-specific "Encode Quantization" sections of the
+    specification).
+  * An *emphasis map* holds unsigned importance values that steer rate control through an
+    implementation-defined function.
+
+Applications produce quantization delta maps for two different purposes:
+
+  * *Regions of interest and explicit control.* The deltas express requirements: a region must be
+    encoded at a lower QP than rate control would choose. Applying them exactly is the point, and
+    the application bounds them with the rate control layer's minimum QP if it needs to.
+  * *Adaptive quantization (AQ) performed by the application.* An analysis of the picture content,
+    for example spatial activity or temporal propagation computed in a compute shader, produces a
+    signed QP offset per block. The deltas are guidance relative to rate control: they redistribute
+    bits inside the picture, and the application expects rate control to remain in charge of the
+    bitrate. Some AQ maps are mostly negative; others use negative and positive deltas designed to
+    balance each other, so that the map moves bits between blocks without changing the size of the
+    picture that rate control chose.
+
+The API cannot tell the two apart, so an implementation applies an AQ map exactly. This is where
+it breaks down: when the bitrate is tight, rate control raises the QP of the picture toward the top
+of its range to stay on target. A map that then lowers the QP of many blocks spends bits that rate
+control cannot recover, because it cannot raise the QP of the other blocks above the maximum.
+The encoded bitstream exceeds the configured bitrate and, with a constrained leaky bucket, the
+decoder buffer model.
+
+Limiting only the decreases is not enough for a balanced map. Consider a map that uses only the
+deltas -10 and +10, designed so that the bits saved by the +10 blocks pay for the bits spent on the
+-10 blocks. If rate control caps the decrease at -5 while the +10 deltas stay, the map raises the
+QP more than it lowers it, which for a map designed this way typically makes the picture smaller
+than rate control intended, also a rate control error. Keeping the intended balance requires
+attenuating the deltas of both signs.
+
+The rate control of an implementation can limit how far a map moves the QP, for example to keep
+the bitrate under control, and implementations that perform adaptive quantization themselves can
+apply such a limit to their own results. The limit depends on the rate control state, which the
+application cannot observe. An application that performs its own AQ through
+`VK_KHR_video_encode_quantization_map` cannot ask for the same behavior, and an implementation that
+applies such a limit to every quantization delta map does not apply the deltas the specification
+requires for region-of-interest use. A map marked as rate-limited tells the implementation that its
+values come from an analysis similar to rate control, such as AQ, so that the implementation can
+apply its own limits to them.
+
+The problems this extension addresses:
+
+  * An application cannot tell the implementation that the delta values of a quantization delta
+    map are rate-control guidance that the implementation may limit.
+  * An implementation cannot serve both region-of-interest maps, which need exact deltas, and
+    application AQ maps, which need rate control to stay in charge, with one behavior.
+
+
+== Solution Space
+
+Constraints:
+
+  * The deltas of a rate-limited map must still take effect wherever rate control can afford them;
+    otherwise the application's AQ is lost. The extension may only allow the implementation to
+    attenuate a delta toward zero, never to reverse it, exceed it or change the order of the
+    resulting QP values.
+  * Rate control algorithms differ in which side they need to limit: some only need to limit
+    decreases, others need both signs to keep a balanced map balanced. The application needs to
+    know which, per profile, without having to treat the two cases differently.
+  * The limit depends on the implementation's rate control state, so the application cannot
+    compute it; the rate control layer's minimum QP is a constant and does not express it.
+  * The marking must not require a different map format, image usage or video session, so that an
+    application can switch a map between exact and rate-limited without recreating resources.
+
+Alternatives considered:
+
+  * *Use an emphasis map.* Emphasis values are unsigned importance with an implementation-defined
+    mapping. AQ produces signed offsets that the application needs applied where affordable;
+    converting them to importance loses their magnitude, and implementations may not support
+    emphasis maps for every codec. Rejected.
+  * *A video session creation flag.* The intent is a property of each map, which can change from
+    picture to picture (an application can alternate region-of-interest and AQ maps), and no
+    implementation resource depends on it. A session flag also consumes a bit of a shared flag
+    type. Rejected.
+  * *A new bit in `VkVideoEncodeFlagsKHR`.* Per picture, but it spends a bit of a shared KHR flag
+    type on a vendor extension and leaves no room for capability-dependent extensions of the
+    semantics. A structure in the encode's `pNext` chain says the same thing, takes effect only
+    when a delta map is used, and costs no flag bit. Rejected in favor of the structure.
+  * *A rate control layer parameter.* Rate control state has to match between
+    `vkCmdBeginVideoCodingKHR` and the current state and changes only through
+    `vkCmdControlVideoCodingKHR`, which makes a per-map property expensive to change, and the
+    property is about the map, not the layer. Rejected.
+  * *Adaptive quantization performed by the implementation.* When the implementation runs AQ
+    itself it knows the map is AQ and can keep its limit. This does not cover application AQ
+    algorithms, nor an AQ result that the application re-submits for another picture as an
+    ordinary quantization delta map. Complementary, not a replacement.
+  * *Applying the limit only in the application.* The application can bound its own deltas, but
+    not by the rate control state it cannot observe; bounding them statically weakens the AQ
+    everywhere to protect the few pictures where rate control is at its limit.
+  * *Limiting decreases only.* Simple, but it breaks maps whose negative and positive deltas are
+    designed to balance each other (see the Problem Statement). Rejected in favor of a symmetric
+    rule with a per-profile report of the signs that may be limited.
+  * *Scaling all deltas of a map by one common factor.* This would keep the relative magnitudes of
+    the deltas, before rounding to integer QP values, and prevent an implementation from attenuating
+    some deltas more than others, but it
+    excludes rate control algorithms that cap the delta of each block separately, for example by
+    the QP headroom of that block. Rejected; the bounds below allow both.
+
+Non-goals: defining the limit numerically, reporting the QP values actually used, and changing the
+behavior of emphasis maps.
+
+
+== Proposal
+
+=== Feature
+
+[source,c]
+----
+typedef struct VkPhysicalDeviceVideoEncodeRateLimitedQuantizationMapFeaturesNV {
+    VkStructureType    sType;
+    void*              pNext;
+    VkBool32           videoEncodeRateLimitedQuantizationMap;
+} VkPhysicalDeviceVideoEncodeRateLimitedQuantizationMapFeaturesNV;
+----
+
+`videoEncodeRateLimitedQuantizationMap` indicates that the implementation accepts rate-limited
+quantization delta maps.
+
+=== Capability
+
+[source,c]
+----
+typedef enum VkVideoEncodeRateLimitedQuantizationMapFlagBitsNV {
+    VK_VIDEO_ENCODE_RATE_LIMITED_QUANTIZATION_MAP_LIMIT_NEGATIVE_DELTAS_BIT_NV = 0x00000001,
+    VK_VIDEO_ENCODE_RATE_LIMITED_QUANTIZATION_MAP_LIMIT_POSITIVE_DELTAS_BIT_NV = 0x00000002,
+} VkVideoEncodeRateLimitedQuantizationMapFlagBitsNV;
+typedef VkFlags VkVideoEncodeRateLimitedQuantizationMapFlagsNV;
+
+typedef struct VkVideoEncodeRateLimitedQuantizationMapCapabilitiesNV {
+    VkStructureType                                   sType;
+    void*                                             pNext;
+    VkVideoEncodeRateLimitedQuantizationMapFlagsNV    rateLimitedDeltaFlags;
+} VkVideoEncodeRateLimitedQuantizationMapCapabilitiesNV;
+----
+
+Chained to `VkVideoCapabilitiesKHR` for an encode profile. `rateLimitedDeltaFlags` reports the
+signs of the deltas that the implementation may limit in a rate-limited map for that profile:
+
+  * `VK_VIDEO_ENCODE_RATE_LIMITED_QUANTIZATION_MAP_LIMIT_NEGATIVE_DELTAS_BIT_NV`: negative deltas,
+    which lower the QP, may be attenuated;
+  * `VK_VIDEO_ENCODE_RATE_LIMITED_QUANTIZATION_MAP_LIMIT_POSITIVE_DELTAS_BIT_NV`: positive deltas,
+    which raise the QP, may be attenuated.
+
+A delta of a sign whose bit is not set is applied exactly; with no bit set a rate-limited map is
+applied exactly. An application does not need to check it before marking a map: an implementation
+whose rate control has no such limit for a codec reports `0` and applies the map exactly, so the
+application keeps one code path for all profiles.
+
+=== Marking a map
+
+[source,c]
+----
+typedef struct VkVideoEncodeRateLimitedQuantizationMapInfoNV {
+    VkStructureType    sType;
+    const void*        pNext;
+    VkBool32           rateLimited;
+} VkVideoEncodeRateLimitedQuantizationMapInfoNV;
+----
+
+Extends `VkVideoEncodeInfoKHR`; like any structure in a `pNext` chain it may appear anywhere in
+the chain, at most once. With
+`rateLimited` set to `VK_TRUE` the delta map is rate-limited; `rateLimited` *must* be `VK_FALSE`
+unless the feature is enabled. The structure is ignored unless the encode's flags include
+`VK_VIDEO_ENCODE_WITH_QUANTIZATION_DELTA_MAP_BIT_KHR`; it has no effect on emphasis maps.
+
+=== Semantics
+
+With rate control enabled (any mode other than `VK_VIDEO_ENCODE_RATE_CONTROL_MODE_DISABLED_BIT_KHR`),
+after the delta `d` of a block is added to the QP `q` that rate control determined for it, the
+implementation may replace `q + d` with `r(q, d)`, an implementation-defined function that may also
+depend on its rate control state and that satisfies, for any such state:
+
+  * `min(q, q + d) <= r(q, d) <= max(q, q + d)`: a delta of either sign may be attenuated toward
+    zero, never reversed or exceeded, and a zero delta leaves `q` unchanged;
+  * `d1 < d2` implies `r(q, d1) <= r(q, d2)`: the order of the deltas is preserved;
+  * a negative delta is applied exactly unless `rateLimitedDeltaFlags` includes
+    `VK_VIDEO_ENCODE_RATE_LIMITED_QUANTIZATION_MAP_LIMIT_NEGATIVE_DELTAS_BIT_NV`, and a positive
+    delta is applied exactly unless it includes
+    `VK_VIDEO_ENCODE_RATE_LIMITED_QUANTIZATION_MAP_LIMIT_POSITIVE_DELTAS_BIT_NV`.
+
+The existing clamps (rate control layer minimum and maximum, the video profile's range, and the
+H.264 `mb_qp_delta` range) apply to the result. A delta outside the reported delta range still makes
+the block's QP undefined. For AV1 the same rules apply to quantizer index values.
+
+With rate control disabled the map is applied exactly: there is no bitrate to protect.
+
+A non-normative note in the specification states the intent: implementations are expected to limit
+deltas only as far as their rate control requires, so that the relative pattern of the map still
+takes effect. Marking a map is an explicit opt-in per map, and maps that are not marked keep the
+exact semantics of `VK_KHR_video_encode_quantization_map`.
+
+Two examples of functions that satisfy these rules; they are illustrations, not the function of any
+particular implementation. `L >= 0` is a bound that rate control derives from its state, such as
+the bits remaining in the budget of the picture, and that is `0` when no headroom remains:
+
+  * Symmetric attenuation, for an implementation that reports both bits:
+    `r(q, d) = q + sign(d) * min(|d|, L)`.
+  * Negative-only limiting, for an implementation that reports only the negative bit:
+    `r(q, d) = max(q + d, q - L)`.
+
+=== Codec applicability
+
+The semantics are codec-independent. Which signs an implementation limits is per profile: an
+implementation whose rate control limits QP decreases for a codec reports the negative bit for the
+profiles of that codec, one that also limits increases reports both bits, and for a codec whose
+rate control has no such limit it reports `0` and applies the maps of that codec exactly,
+rate-limited or not.
+
+
+== Examples
+
+An application that runs its own AQ and also supports region-of-interest maps:
+
+[source,c]
+----
+VkVideoEncodeRateLimitedQuantizationMapInfoNV rateLimitedInfo = {
+    .sType = VK_STRUCTURE_TYPE_VIDEO_ENCODE_RATE_LIMITED_QUANTIZATION_MAP_INFO_NV,
+    .pNext = NULL,
+    // AQ output: guidance that rate control may limit. ROI map: exact.
+    .rateLimited = mapIsAdaptiveQuantization ? VK_TRUE : VK_FALSE,
+};
+
+VkVideoEncodeQuantizationMapInfoKHR quantizationMapInfo = {
+    .sType = VK_STRUCTURE_TYPE_VIDEO_ENCODE_QUANTIZATION_MAP_INFO_KHR,
+    .pNext = &rateLimitedInfo,
+    .quantizationMap = deltaMapView,
+    .quantizationMapExtent = deltaMapExtent,
+};
+
+VkVideoEncodeInfoKHR encodeInfo = {
+    .sType = VK_STRUCTURE_TYPE_VIDEO_ENCODE_INFO_KHR,
+    .pNext = &quantizationMapInfo,
+    .flags = VK_VIDEO_ENCODE_WITH_QUANTIZATION_DELTA_MAP_BIT_KHR,
+    // ...
+};
+
+vkCmdEncodeVideoKHR(commandBuffer, &encodeInfo);
+----
+
+The structure can equally be chained directly to `VkVideoEncodeInfoKHR`, for example by an
+application that keeps it in every encode's chain and lets the encode's flags decide whether a
+delta map is used:
+
+[source,c]
+----
+rateLimitedInfo.pNext = &quantizationMapInfo;
+quantizationMapInfo.pNext = NULL;
+encodeInfo.pNext = &rateLimitedInfo;
+----
+
+Querying which signs the implementation may limit for a profile, for logging or tuning:
+
+[source,c]
+----
+VkVideoEncodeRateLimitedQuantizationMapCapabilitiesNV rateLimitedCaps = {
+    .sType = VK_STRUCTURE_TYPE_VIDEO_ENCODE_RATE_LIMITED_QUANTIZATION_MAP_CAPABILITIES_NV,
+};
+VkVideoEncodeQuantizationMapCapabilitiesKHR mapCaps = {
+    .sType = VK_STRUCTURE_TYPE_VIDEO_ENCODE_QUANTIZATION_MAP_CAPABILITIES_KHR,
+    .pNext = &rateLimitedCaps,
+};
+// ... chain mapCaps into VkVideoCapabilitiesKHR and call vkGetPhysicalDeviceVideoCapabilitiesKHR
+
+bool mayLimitNegative = (rateLimitedCaps.rateLimitedDeltaFlags &
+                         VK_VIDEO_ENCODE_RATE_LIMITED_QUANTIZATION_MAP_LIMIT_NEGATIVE_DELTAS_BIT_NV) != 0;
+bool mayLimitPositive = (rateLimitedCaps.rateLimitedDeltaFlags &
+                         VK_VIDEO_ENCODE_RATE_LIMITED_QUANTIZATION_MAP_LIMIT_POSITIVE_DELTAS_BIT_NV) != 0;
+----
+
+An illustration of the two example functions on a map with symmetric deltas. The map uses only the
+deltas -10 and +10, on half of the blocks each, at a picture QP `q = 40` in a profile with a maximum
+QP of 51, and the application designed it so that its increases and decreases balance in bits.
+Rate control decides that it can afford a bound of `L = 5` for this picture:
+
+  * Applied exactly, the -10 blocks get QP 30 and the +10 blocks QP 50, the trade-off the map was
+    designed for, but rate control has to accept the full deltas.
+  * With negative-only limiting, the -10 blocks get QP 35 and the +10 blocks QP 50: the map now
+    raises the QP more than it lowers it, so it no longer has the trade-off it was designed for.
+  * With symmetric attenuation, the -10 blocks get QP 35 and the +10 blocks QP 45: both sides are
+    attenuated by the same amount, the QP offsets stay symmetric around `q`, and the -10 blocks
+    still get a lower QP than the +10 blocks.
+
+The numbers show only how each function treats the deltas. How many bits a QP offset saves or costs
+depends on the content and on the encoder, so symmetric QP offsets do not by themselves keep the
+size of the picture, and the extension does not require symmetric attenuation or guarantee any
+bitrate.
+
+
+== Issues
+
+=== Why not name the property after adaptive quantization?
+
+The property is what the implementation may do with the deltas, not who produced them. An
+application may want a region-of-interest map rate-limited too, and an AQ map that must be applied
+exactly simply leaves the property off. Naming it after the limit keeps the semantics precise.
+
+=== Why may positive deltas be limited?
+
+A positive delta raises the QP and saves bits, so it never makes the picture exceed its budget. It
+can still work against rate control: when the negative and positive deltas of a map are designed
+to balance each other, limiting only the negative ones leaves the positive ones dominant and the
+picture comes out smaller than rate control chose (the -10 / +10 example above). Allowing both
+signs to be attenuated lets rate control keep the balance. An implementation that only needs to
+limit decreases reports only the negative bit, and applications see that per profile.
+
+=== Can an implementation ignore a rate-limited map?
+
+The bounds allow it: every delta of a reported sign may be attenuated down to zero. Two things
+address this. The specification carries a non-normative note that implementations are expected to
+limit deltas only as far as their rate control requires, so the relative pattern of the map still
+takes effect. And marking a map is an explicit opt-in per map: an application that needs its deltas
+applied exactly leaves the map unmarked and keeps the exact semantics. A normative rule such as
+scaling all deltas of a map by one common factor would not rule out ignoring the map by itself: a
+factor of zero attenuates every delta to zero, and rounding to integer QP values can turn small
+scaled deltas into zero. It keeps relative magnitudes before rounding, but it would also exclude
+rate control algorithms that cap each block's delta separately, so it was rejected.
+
+=== Why is the function not specified?
+
+Its useful form depends on the rate control algorithm: an implementation could limit by the QP of
+a row of blocks, by the remaining budget of the picture, or in another way. The rules are what an
+application can rely on: each delta at most attenuated toward zero, never reversed or exceeded;
+order preserved; deltas of a sign not reported in `rateLimitedDeltaFlags` applied exactly.
+
+=== Is a rate-limited map still conformant with `VK_KHR_video_encode_quantization_map`?
+
+Yes. Without the structure nothing changes. With it, the codec-specific quantization rules say the
+implementation may replace the resulting value with one between it and the value before the
+delta was added, as the rate-limited rules allow; the existing
+clamps and the undefined result for out-of-range deltas are unchanged.
+
+=== Does this interact with adaptive quantization performed by the implementation?
+
+No. When the implementation performs AQ itself it decides how its own results are applied. An AQ
+result that the application passes back through `VkVideoEncodeQuantizationMapInfoKHR` is a
+quantization delta map like any other and can be marked rate-limited.
+
+=== Where is the marking structure chained?
+
+In the `pNext` chain of `VkVideoEncodeInfoKHR`, which is the only structure it extends. A `pNext`
+chain is a single list that implementations search as a whole, so its position does not matter,
+including whether it comes before or after `VkVideoEncodeQuantizationMapInfoKHR`. The usual rule
+that a structure type appears at most once in a chain means there is never a choice between two
+values.
+
+=== Why is there a feature as well as a capability?
+
+The feature says the structure is accepted at all, so an implementation can ship the extension
+without limiting anything yet. The capability says, per profile, the signs of the deltas that
+marking a map can change. Applications only need the feature to use the structure.
+
+
+== Validation and Tools
+
+Validation layers check the feature, and the usual rule that the encode's `pNext` chain holds at
+most one marking structure. The effect itself
+cannot be validated: it is implementation-defined and depends on rate control state.
+
+When rate control is disabled, or for deltas of a sign the profile does not report, a marked map
+has the exact semantics of an unmarked one. The specification does not require two encode operations
+to produce identical bitstreams, so portable conformance tests check these semantics by decoding the
+bitstream and comparing the per-block QP values with the exact result, not by comparing bytes; a
+byte-for-byte comparison with an unmarked map is an optional regression test for an implementation
+whose encoder is deterministic in a given setup. With rate control enabled a limited delta changes
+the bits spent and therefore the later decisions of rate control, so per-block QP values cannot be
+compared against an encode without the structure; tests there are limited to bitstream validity.
+
+
+== Further Functionality
+
+  * Reporting, through video encode feedback, how many blocks had their delta limited.
+  * A per-map strength that scales how aggressively the implementation attenuates deltas.

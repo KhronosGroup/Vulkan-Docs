@@ -40,6 +40,9 @@ endif::VK_KHR_video_decode_queue[]
 ifdef::VK_KHR_video_encode_queue[]
 <<encode-input-picture,encode input pictures>>,
 endif::VK_KHR_video_encode_queue[]
+ifdef::VK_NV_video_encode_downsampled_pictures[]
+<<encode-downsampled-picture,downsampled pictures>>,
+endif::VK_NV_video_encode_downsampled_pictures[]
 <<reconstructed-picture,reconstructed pictures>>, and/or
 <<reference-picture, reference pictures>>.
 
@@ -234,6 +237,12 @@ As part of reference picture setup, the implementation may: also generate
 Such reference picture metadata is specific to each picture reference
 associated with the DPB slot.
 
+ifdef::VK_NV_video_encode_downsampled_pictures[]
+A picture reference associated with a DPB slot by a video encode operation
+also records the <<encode-downsampled-picture-mode,downsampled picture
+mode>> of that video encode operation.
+endif::VK_NV_video_encode_downsampled_pictures[]
+
 If such a video coding operation completes successfully, the activated DPB
 slot will have a _valid picture reference_ and the <<reconstructed-picture,
 reconstructed picture>> is associated with the DPB slot.
@@ -329,6 +338,15 @@ picture, then the behavior is as follows:
     to activate it, without disturbing the other field picture association,
     if any.
 endif::VK_KHR_video_decode_h264[]
+
+ifdef::VK_NV_video_encode_downsampled_pictures[]
+The <<encode-downsampled-reference-picture,downsampled reference pictures>>
+that video encode operations of video sessions created with
+ename:VK_VIDEO_SESSION_CREATE_ALLOW_ENCODE_DOWNSAMPLED_PICTURES_BIT_NV keep
+are not associated with DPB slots: they are stored in the
+<<encode-downsampled-reference-storage,downsampled reference storage>> of
+the image subresource of the reconstructed picture.
+endif::VK_NV_video_encode_downsampled_pictures[]
 
 
 [[video-profiles]]
@@ -1463,6 +1481,47 @@ ifdef::VK_KHR_video_encode_quantization_map[]
     specified by pname:pVideoProfile, then pname:flags must: not include
     ename:VK_VIDEO_SESSION_CREATE_ALLOW_ENCODE_EMPHASIS_MAP_BIT_KHR
 endif::VK_KHR_video_encode_quantization_map[]
+ifdef::VK_NV_video_encode_downsampled_pictures[]
+  * [[VUID-VkVideoSessionCreateInfoKHR-flags-12612]]
+    If pname:flags includes
+    ename:VK_VIDEO_SESSION_CREATE_ALLOW_ENCODE_DOWNSAMPLED_PICTURES_BIT_NV,
+    then the <<features-videoEncodeDownsampledPictures,
+    pname:videoEncodeDownsampledPictures>> feature must: be enabled
+  * [[VUID-VkVideoSessionCreateInfoKHR-flags-12613]]
+    If pname:flags includes
+    ename:VK_VIDEO_SESSION_CREATE_ALLOW_ENCODE_DOWNSAMPLED_PICTURES_BIT_NV,
+    then pname:pVideoProfile->videoCodecOperation must: specify an encode
+    operation
+  * [[VUID-VkVideoSessionCreateInfoKHR-flags-12614]]
+    If slink:VkVideoEncodeDownsampledPicturesCapabilitiesNV::pname:flags
+    does not include
+    ename:VK_VIDEO_ENCODE_DOWNSAMPLED_PICTURES_CAPABILITY_DOWNSAMPLED_INPUT_BIT_NV,
+    as returned by flink:vkGetPhysicalDeviceVideoCapabilitiesKHR for the
+    video profile specified by pname:pVideoProfile, then pname:flags must:
+    not include
+    ename:VK_VIDEO_SESSION_CREATE_ALLOW_ENCODE_DOWNSAMPLED_PICTURES_BIT_NV
+  * [[VUID-VkVideoSessionCreateInfoKHR-flags-12615]]
+    If pname:flags includes
+    ename:VK_VIDEO_SESSION_CREATE_ALLOW_ENCODE_DOWNSAMPLED_PICTURES_BIT_NV,
+    then the pname:pNext chain must: include a
+    slink:VkVideoEncodeDownsampledPicturesSessionCreateInfoNV structure
+  * [[VUID-VkVideoSessionCreateInfoKHR-pNext-12616]]
+    If the pname:pNext chain includes a
+    slink:VkVideoEncodeDownsampledPicturesSessionCreateInfoNV structure,
+    then pname:flags must: include
+    ename:VK_VIDEO_SESSION_CREATE_ALLOW_ENCODE_DOWNSAMPLED_PICTURES_BIT_NV
+  * [[VUID-VkVideoSessionCreateInfoKHR-pNext-12617]]
+    If the pname:pNext chain includes a
+    slink:VkVideoEncodeDownsampledPicturesSessionCreateInfoNV structure,
+    then its pname:downsampleFactors member must: not be `0`
+  * [[VUID-VkVideoSessionCreateInfoKHR-pNext-12618]]
+    If the pname:pNext chain includes a
+    slink:VkVideoEncodeDownsampledPicturesSessionCreateInfoNV structure,
+    then its pname:downsampleFactors member must: only include bits set in
+    slink:VkVideoEncodeDownsampledPicturesCapabilitiesNV::pname:supportedDownsampleFactors,
+    as returned by flink:vkGetPhysicalDeviceVideoCapabilitiesKHR for the
+    video profile specified by pname:pVideoProfile
+endif::VK_NV_video_encode_downsampled_pictures[]
   * [[VUID-VkVideoSessionCreateInfoKHR-pVideoProfile-11759]]
     pname:pVideoProfile->videoCodecOperation must: be supported by the queue
     family index specified in pname:queueFamilyIndex, as reported in
@@ -1688,6 +1747,11 @@ ifdef::VK_KHR_video_maintenance2+VK_KHR_video_decode_queue[]
     inline with video decode operations instead of sourcing them from the
     bound <<video-session-parameters,video session parameters>> object.
 endif::VK_KHR_video_maintenance2+VK_KHR_video_decode_queue[]
+ifdef::VK_NV_video_encode_downsampled_pictures[]
+  * ename:VK_VIDEO_SESSION_CREATE_ALLOW_ENCODE_DOWNSAMPLED_PICTURES_BIT_NV
+    specifies that <<encode-downsampled-picture,downsampled pictures>> can:
+    be specified to video encode operations issued using the video session.
+endif::VK_NV_video_encode_downsampled_pictures[]
 --
 
 [open,refpage='VkVideoSessionCreateFlagsKHR',desc='Bitmask of VkVideoSessionCreateFlagBitsKHR',type='flags']
@@ -3424,6 +3488,13 @@ video coding scope.
 This way the application can avoid any potential runtime cost associated
 with binding the corresponding picture resources to the command buffer.
 ====
+
+ifdef::VK_NV_video_encode_downsampled_pictures[]
+<<encode-downsampled-picture,Downsampled pictures>> are not bound by this
+command; the <<encode-downsampled-reference-storage,downsampled reference
+storage>> of the image subresources of the bound reference picture resources
+needs no binding of its own.
+endif::VK_NV_video_encode_downsampled_pictures[]
 
 ifdef::VK_KHR_video_encode_queue[]
 In case of a video encode session, the application is also responsible for

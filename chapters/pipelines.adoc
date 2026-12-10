@@ -5590,6 +5590,16 @@ ifdef::VK_COMPUTE_VERSION_1_4,VK_EXT_pipeline_protected_access+VK_EXT_graphics_p
     ename:VK_PIPELINE_CREATE_PROTECTED_ACCESS_ONLY_BIT, all libraries linked
     to this pipeline must: also not have that flag set
 endif::VK_COMPUTE_VERSION_1_4,VK_EXT_pipeline_protected_access+VK_EXT_graphics_pipeline_library[]
+ifdef::VK_COMPUTE_VERSION_1_4,VK_EXT_pipeline_protected_access[]
+ifdef::VK_EXT_mesh_shader,VK_NV_mesh_shader[]
+  * [[VUID-VkGraphicsPipelineCreateInfo-flags-12597]]
+    If pname:flags includes
+    ename:VK_PIPELINE_CREATE_PROTECTED_ACCESS_ONLY_BIT, elements of
+    pname:pStages must: not have a pname:stage equal to
+    ename:VK_SHADER_STAGE_TASK_BIT_EXT
+endif::VK_EXT_mesh_shader,VK_NV_mesh_shader[]
+endif::VK_COMPUTE_VERSION_1_4,VK_EXT_pipeline_protected_access[]
+
 ****
 ifdef::VKSC_VERSION_1_0[]
 ifdef::hidden[]
@@ -8125,9 +8135,10 @@ endif::VKSC_VERSION_1_0[]
 
 ifdef::VKSC_VERSION_1_0[]
 If the pipeline cache data pointed to by
-slink:VkPipelineCacheCreateInfo::pname:pInitialData is not compatible with
-the device, pipeline cache creation will fail and
-ename:VK_ERROR_INVALID_PIPELINE_CACHE_DATA will be returned.
+slink:VkPipelineCacheCreateInfo::pname:pInitialData is not
+<<pipelines-cache-compatibility, compatible>> with the device, pipeline
+cache creation will fail and ename:VK_ERROR_INVALID_PIPELINE_CACHE_DATA will
+be returned.
 endif::VKSC_VERSION_1_0[]
 
 Once created, a pipeline cache can: be passed to the
@@ -8216,8 +8227,9 @@ endif::VKSC_VERSION_1_0[]
 ifdef::VKSC_VERSION_1_0[]
   * pname:pInitialData is a pointer to pipeline cache data that has been
     generated offline.
-    If the pipeline cache data is incompatible (as defined below) with the
-    device, ename:VK_ERROR_INVALID_PIPELINE_CACHE_DATA is returned.
+    If the pipeline cache data is <<pipelines-cache-compatibility,
+    incompatible>> with the device,
+    ename:VK_ERROR_INVALID_PIPELINE_CACHE_DATA is returned.
     If ename:VK_PIPELINE_CACHE_CREATE_USE_APPLICATION_STORAGE_BIT is set in
     pname:flags, pname:pInitialData may: only be accessed by the
     implementation during commands using the slink:VkPipelineCache object.
@@ -8510,6 +8522,33 @@ ID, driver version, and other details of the target device.
 To allow detection of pipeline cache data that is incompatible with the
 device, the pipeline cache data must: begin with a valid pipeline cache
 header.
+
+[[pipelines-cache-compatibility]]
+Pipeline cache data is incompatible with a device if its pipeline cache
+header does not match the physical device the device was created from, such
+as when the pname:vendorID, pname:deviceID, or pname:pipelineCacheUUID
+members of the header do not match the corresponding members of
+slink:VkPhysicalDeviceProperties.
+An implementation may: also consider pipeline cache data incompatible with a
+device for other implementation-dependent reasons.
+
+Pipeline cache data may: contain pipeline cache entries that were compiled
+offline for a logical device created with different enabled device features
+or extensions than the device it is provided to.
+Implementations must: not consider pipeline cache data to be incompatible
+with a device because it contains such pipeline cache entries, and
+flink:vkCreateDevice and flink:vkCreatePipelineCache must: not fail for this
+reason.
+Requirements on creating a pipeline from such a pipeline cache entry are
+described in <<pipelines-identifier, Pipeline Identifier>>.
+
+[NOTE]
+====
+This allows a single pipeline cache to be shared by devices created with
+different enabled features or extensions, for example by middleware or by an
+application that creates more than one device configuration, without
+requiring a separate pipeline cache for each device configuration.
+====
 endif::VKSC_VERSION_1_0[]
 
 ifndef::VKSC_VERSION_1_0[]
@@ -8960,6 +8999,107 @@ endif::VKSC_VERSION_1_0[]
 include::{generated}/validity/protos/vkDestroyPipelineCache.adoc[]
 --
 
+ifdef::VK_NV_application_driver_state[]
+[[pipelines-application-driver-state]]
+== Application Driver State
+
+[open,refpage='vkGetApplicationDriverStateDataNV',desc='Retrieve application driver state data',type='protos']
+--
+To retrieve an opaque blob representing per-application driver state, call:
+
+include::{generated}/api/protos/vkGetApplicationDriverStateDataNV.adoc[]
+
+  * pname:physicalDevice is the physical device to query application driver
+    state for.
+  * pname:pDataSize is a pointer to a code:size_t value related to the
+    amount of data in the application driver state, as described below.
+  * pname:pData is either `NULL` or a pointer to a buffer.
+
+If pname:pData is `NULL`, then the size of the data, in bytes, that is
+required to store the application driver state is returned in
+pname:pDataSize.
+Otherwise, pname:pDataSize must: contain the size of the buffer, in bytes,
+pointed to by pname:pData, and on return pname:pDataSize is overwritten with
+the size of the data, in bytes, that is required to store the application
+driver state.
+If pname:pDataSize is less than the size that is required to store the data,
+nothing is written to pname:pData and ename:VK_ERROR_NOT_ENOUGH_SPACE_KHR is
+returned.
+
+.Valid Usage
+****
+  * [[VUID-vkGetApplicationDriverStateDataNV-applicationDriverState-12598]]
+    The <<features-applicationDriverState, pname:applicationDriverState>>
+    feature must: be supported by pname:physicalDevice
+****
+
+include::{generated}/validity/protos/vkGetApplicationDriverStateDataNV.adoc[]
+--
+
+[open,refpage='vkRestoreApplicationDriverStateNV',desc='Restore previously captured application driver state',type='protos']
+--
+To restore previously captured driver state to a physical device, call:
+
+include::{generated}/api/protos/vkRestoreApplicationDriverStateNV.adoc[]
+
+  * pname:physicalDevice is the physical device to restore driver state to.
+  * pname:pRestoreInfo is a pointer to a
+    slink:VkApplicationDriverStateRestoreInfoNV structure containing the
+    driver state data to restore.
+
+This command must: not be called after any call to flink:vkCreateDevice for
+pname:physicalDevice.
+This command must: not be called more than once per physical device per
+instance lifetime.
+
+.Valid Usage
+****
+  * [[VUID-vkRestoreApplicationDriverStateNV-applicationDriverState-12599]]
+    The <<features-applicationDriverState, pname:applicationDriverState>>
+    feature must: be supported by pname:physicalDevice
+  * [[VUID-vkRestoreApplicationDriverStateNV-physicalDevice-12600]]
+    flink:vkCreateDevice must: not have been previously called with
+    pname:physicalDevice within the same slink:VkInstance
+  * [[VUID-vkRestoreApplicationDriverStateNV-physicalDevice-12601]]
+    fname:vkRestoreApplicationDriverStateNV must: not have been previously
+    called with pname:physicalDevice within the same slink:VkInstance
+  * [[VUID-vkRestoreApplicationDriverStateNV-pRestoreInfo-12602]]
+    If pname:pRestoreInfo->pname:restoreDataSize is greater than zero,
+    pname:pRestoreInfo->pname:pRestoreData must: not be `NULL`
+****
+
+include::{generated}/validity/protos/vkRestoreApplicationDriverStateNV.adoc[]
+--
+
+[open,refpage='VkApplicationDriverStateRestoreInfoNV',desc='Structure specifying application driver state data to restore',type='structs']
+--
+The sname:VkApplicationDriverStateRestoreInfoNV structure is defined as:
+
+include::{generated}/api/structs/VkApplicationDriverStateRestoreInfoNV.adoc[]
+
+  * pname:sType is a elink:VkStructureType value identifying this structure.
+  * pname:pNext is `NULL` or a pointer to a structure extending this
+    structure.
+  * pname:restoreDataSize is the size in bytes of the data pointed to by
+    pname:pRestoreData.
+  * pname:pRestoreData is a pointer to the opaque application driver state
+    data to restore, or `NULL` if pname:restoreDataSize is zero.
+
+[NOTE]
+====
+Even if the pname:driverStateCompatUUID reported by
+slink:VkPhysicalDeviceApplicationDriverStatePropertiesNV via
+flink:vkGetPhysicalDeviceProperties2 matches the UUID stored alongside the
+captured data, the data may: still be rejected at runtime due to corruption,
+integrity check failure, or other implementation-defined reasons.
+In such cases, flink:vkRestoreApplicationDriverStateNV returns
+ename:VK_ERROR_INCOMPATIBLE_APPLICATION_DRIVER_STATE_NV.
+====
+
+include::{generated}/validity/structs/VkApplicationDriverStateRestoreInfoNV.adoc[]
+--
+endif::VK_NV_application_driver_state[]
+
 
 ifdef::VKSC_VERSION_1_0[]
 [[pipelines-offline-compilation]]
@@ -9048,6 +9188,41 @@ existing content of the pipeline cache at pipeline creation.
 This is required for Vulkan SC where pipelines are generated offline and
 there is no shader code in the pipeline cache to match at runtime.
 
+Valid usage requirements that depend on the device, including the
+<<spirvenv, SPIR-V environment>> requirements on the SPIR-V modules that
+were used to compile a pipeline cache entry, apply to the creation of a
+pipeline from that pipeline cache entry, and are evaluated against the
+features, extensions, and properties of the device on which the pipeline is
+created.
+These requirements apply only to the pipeline cache entry used to create the
+pipeline, not to any other pipeline cache entries within the pipeline cache.
+The pipeline cache entry identified by pname:pipelineIdentifier must: also
+have been compiled offline with the same enabled device features and device
+extensions as the device on which the pipeline is created.
+The implementation may: detect at pipeline creation that the pipeline cache
+entry identified by pname:pipelineIdentifier cannot be used with the device,
+for example because it was compiled offline for a device configuration that
+enabled a feature that is not enabled on the device.
+If it does, pipeline creation fails and ename:VK_ERROR_VALIDATION_FAILED is
+returned by the corresponding ftext:vkCreate*Pipelines command.
+
+[NOTE]
+====
+Whether a pipeline compiled for one set of enabled features and extensions
+behaves correctly on a device with a different set is
+implementation-dependent, and cannot be determined from this specification.
+If the pipeline JSON is included in the pipeline cache entry (see
+slink:VkPipelineCacheSafetyCriticalIndexEntry::pname:jsonSize), and records
+the enabled device features and extensions used for offline compilation,
+validation layers are able to compare them with those enabled on the device.
+Implementations may document which device features and extensions do not
+affect the pipelines they compile.
+Applications can use such information, for example as part of a safety
+analysis, to justify using a pipeline cache entry with a device whose
+enabled features or extensions differ in ways that do not affect that
+pipeline.
+====
+
 [NOTE]
 ====
 The identifier values must be specified or generated during the offline
@@ -9099,6 +9274,10 @@ be returned by the corresponding ftext:vkCreate*Pipelines command.
     same value of pname:poolEntrySize plus 1 must: be less than or equal to
     the sum of the slink:VkPipelinePoolSize::pname:poolEntryCount values
     with the same value of pname:poolEntrySize
+  * [[VUID-VkPipelineOfflineCreateInfo-pipelineIdentifier-05203]]
+    The pipeline cache entry identified by pname:pipelineIdentifier must:
+    have been compiled offline with the same enabled device features and
+    extensions as the device on which the pipeline is created
 ****
 ifdef::hidden[]
 // tag::scaddition[]
@@ -10063,6 +10242,15 @@ ifdef::VK_ARM_data_graph[]
     slink:VkDataGraphProcessingEngineCreateInfoARM structure in its
     pname:pNext chain
 endif::VK_ARM_data_graph[]
+ifdef::VK_BASE_VERSION_1_1[]
+ifdef::VK_EXT_mesh_shader,VK_NV_mesh_shader[]
+  * [[VUID-vkCmdBindPipeline-pipelineBindPoint-12603]]
+    If pname:pipelineBindPoint is ename:VK_PIPELINE_BIND_POINT_GRAPHICS, and
+    the sname:VkCommandPool that pname:commandBuffer was allocated from was
+    created with the ename:VK_COMMAND_POOL_CREATE_PROTECTED_BIT flag,
+    pname:pipeline must: not include a task shader
+endif::VK_EXT_mesh_shader,VK_NV_mesh_shader[]
+endif::VK_BASE_VERSION_1_1[]
 ****
 
 include::{generated}/validity/protos/vkCmdBindPipeline.adoc[]
@@ -10157,9 +10345,19 @@ command buffer state at this time.
 
 [[dynamic-state-lifetime]]
 Instead, dynamic state can: be modified at any time and persists for the
-lifetime of the command buffer, or until modified by another dynamic state
-setting command, or made invalid by binding a pipeline in which that state
-is statically specified.
+lifetime of the command buffer until modified by another dynamic state
+setting command or made invalid.
+
+Dynamic state is invalidated by any of the following conditions:
+
+  * Binding a pipeline in which that state is statically specified.
+  * Calling flink:vkCmdExecuteCommands to execute a secondary command
+    buffer.
+ifdef::VK_EXT_device_generated_commands[]
+  * Calling flink:vkCmdExecuteGeneratedCommandsEXT in which that state is
+    part of the action command token.
+endif::VK_EXT_device_generated_commands[]
+
 
 ifdef::VK_NV_command_buffer_inheritance[]
 If the <<features-commandBufferInheritance,pname:commandBufferInheritance>>

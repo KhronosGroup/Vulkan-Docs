@@ -22,6 +22,14 @@ endif::VK_KHR_surface[]
 depending on the capabilities of the implementation.
 ====
 
+ifdef::VK_NV_video_encode_downsampled_pictures[]
+Video encode operations may: also use
+<<encode-downsampled-input-picture,downsampled encode input pictures>> and
+<<encode-downsampled-reference-picture,downsampled reference pictures>> to
+guide their encoding decisions, as described in
+<<encode-downsampled-pictures>>.
+endif::VK_NV_video_encode_downsampled_pictures[]
+
 Video encode operations may: access the following resources in the
 ename:VK_PIPELINE_STAGE_2_VIDEO_ENCODE_BIT_KHR stage:
 
@@ -37,6 +45,18 @@ ifdef::VK_KHR_video_encode_quantization_map[]
     <<encode-quantization-map,quantization map>> used in the video encode
     operation with access ename:VK_ACCESS_2_VIDEO_ENCODE_READ_BIT_KHR.
 endif::VK_KHR_video_encode_quantization_map[]
+ifdef::VK_NV_video_encode_downsampled_pictures[]
+  * The image subregions corresponding to the
+    <<encode-downsampled-input-picture,downsampled encode input pictures>>
+    used in the video encode operation, as described in
+    <<encode-downsampled-picture-access>>, with access
+    ename:VK_ACCESS_2_VIDEO_ENCODE_READ_BIT_KHR.
+  * The <<encode-downsampled-reference-storage,downsampled reference
+    storage>> of the image subresources of the reconstructed picture and of
+    the active reference pictures, as part of the accesses to those image
+    subresources listed above, as described in
+    <<encode-downsampled-picture-access>>.
+endif::VK_NV_video_encode_downsampled_pictures[]
 
 The image subresource of each <<video-picture-resources,video picture
 resource>> accessed by the video encode operation is specified using a
@@ -74,6 +94,25 @@ ifdef::VK_KHR_unified_image_layouts[]
 endif::VK_KHR_unified_image_layouts[]
     .
 endif::VK_KHR_video_encode_quantization_map[]
+ifdef::VK_NV_video_encode_downsampled_pictures[]
+  * If the image subresource is used as a
+    <<encode-downsampled-input-picture,downsampled encode input picture>>
+    that the video encode operation may: read, as described in
+    <<encode-downsampled-picture-access>>, then, whether or not the
+    implementation accesses it, it must: be in the
+    ename:VK_IMAGE_LAYOUT_VIDEO_ENCODE_SRC_KHR layout
+ifdef::VK_KHR_unified_image_layouts[]
+    , unless the <<features-unifiedImageLayoutsVideo,
+    pname:unifiedImageLayoutsVideo>> feature is enabled, in which case it
+    may: be in the ename:VK_IMAGE_LAYOUT_GENERAL layout
+endif::VK_KHR_unified_image_layouts[]
+    .
+
+The <<encode-downsampled-reference-storage,downsampled reference storage>>
+of an image subresource has no image layout of its own; video encode
+operations access it while the image subresource is in the layout required
+above for the reconstructed picture or reference picture it holds.
+endif::VK_NV_video_encode_downsampled_pictures[]
 
 [[encode-unsuccessful]]
 A video encode operation may: complete unsuccessfully.
@@ -83,6 +122,11 @@ Similarly, if <<encode-ref-pic-setup,reference picture setup>> is requested,
 the <<reconstructed-picture,reconstructed picture>> will also contain
 <<fundamentals-poison,poison>>, and the activated DPB slot will have an
 <<dpb-slot-states,invalid picture reference>>.
+ifdef::VK_NV_video_encode_downsampled_pictures[]
+In the same case, the <<encode-downsampled-reference-storage,downsampled
+reference storage>> of the image subresource of the reconstructed picture
+will also have undefined: contents.
+endif::VK_NV_video_encode_downsampled_pictures[]
 
 If a video encode operation completes successfully and the codec-specific
 parameters provided by the application adhere to the syntactic and semantic
@@ -232,6 +276,25 @@ is provided, the specified <<dpb-slot,DPB slot>> index is associated with
 the corresponding <<bound-reference-picture-resources,bound reference
 picture resource>>, regardless of whether <<encode-ref-pic-setup,reference
 picture setup>> is requested.
+
+ifdef::VK_NV_video_encode_downsampled_pictures[]
+If the pname:pNext chain of slink:VkVideoEncodeInfoKHR includes a
+slink:VkVideoEncodeDownsampledPicturesInfoNV structure, the determination of
+derived encoding quality parameters and other encoding decisions may: also
+use <<encode-downsampled-picture,downsampled pictures>>, as described in
+<<encode-downsampled-picture-access>>.
+If reference picture setup is requested and the reference source is
+ename:VK_VIDEO_ENCODE_DOWNSAMPLED_REFERENCE_SOURCE_IMPLEMENTATION_BIT_NV,
+the video encode operation may: write the
+<<encode-downsampled-reference-picture,downsampled reference pictures>> of
+its reconstructed picture to the
+<<encode-downsampled-reference-storage,downsampled reference storage>> of
+the image subresource of the reconstructed picture.
+Any analysis the implementation performs for these purposes, in however many
+internal stages, is part of the one video encode operation: it issues no
+additional video encode operations, and its steps are not separately
+observable.
+endif::VK_NV_video_encode_downsampled_pictures[]
 
 
 === Capabilities
@@ -835,6 +898,14 @@ Each element of this list contains the following information:
     with.
   * The codec-specific reference information related to the reference
     picture.
+ifdef::VK_NV_video_encode_downsampled_pictures[]
+  * With the reference source
+    ename:VK_VIDEO_ENCODE_DOWNSAMPLED_REFERENCE_SOURCE_IMPLEMENTATION_BIT_NV,
+    the <<encode-downsampled-reference-picture,downsampled reference
+    pictures>> stored in the <<encode-downsampled-reference-storage,
+    downsampled reference storage>> of the image subresource used as the
+    reference picture.
+endif::VK_NV_video_encode_downsampled_pictures[]
 
 [[encode-reconstructed-picture-info]]
 Reconstructed Picture Information::
@@ -853,6 +924,14 @@ of the following:
   * The <<dpb-slot,DPB slot>> index to use for picture reconstruction.
   * The codec-specific reference information related to the reconstructed
     picture.
+ifdef::VK_NV_video_encode_downsampled_pictures[]
+  * With the reference source
+    ename:VK_VIDEO_ENCODE_DOWNSAMPLED_REFERENCE_SOURCE_IMPLEMENTATION_BIT_NV,
+    the <<encode-downsampled-reference-storage,downsampled reference
+    storage>> of the image subresource used as the reconstructed picture,
+    which receives its <<encode-downsampled-reference-picture,downsampled
+    reference pictures>>.
+endif::VK_NV_video_encode_downsampled_pictures[]
 
 [[encode-ref-pic-setup]]
 Specifying a valid slink:VkVideoReferenceSlotInfoKHR structure in
@@ -895,6 +974,12 @@ of the following:
     <<video-picture-resources,video picture resource>> used as the encode
     input picture.
   * The codec-specific picture information related to the encoded picture.
+ifdef::VK_NV_video_encode_downsampled_pictures[]
+  * The <<encode-downsampled-input-picture,downsampled encode input
+    pictures>>, one for each downsample factor of the video session, if a
+    slink:VkVideoEncodeDownsampledPicturesInfoNV structure is included in
+    the pname:pNext chain of pname:pEncodeInfo.
+endif::VK_NV_video_encode_downsampled_pictures[]
 
 Several limiting values are defined below that are referenced by the
 relevant valid usage statements of this command.
@@ -927,6 +1012,18 @@ ifdef::VK_KHR_video_encode_quantization_map[]
     <<encode-quantization-map-texel-size,quantization map texel size>> the
     bound video session parameters object was created with.
 endif::VK_KHR_video_encode_quantization_map[]
+ifdef::VK_NV_video_encode_downsampled_pictures[]
+  * Let `VkVideoPictureResourceInfoKHR specifiedDownsampledPictures[]` be
+    the list of <<encode-downsampled-input-picture,downsampled encode input
+    pictures>> specified to the video encode operation: the elements of the
+    pname:pDownsampledInputPictures member of the
+    slink:VkVideoEncodeDownsampledPicturesInfoNV structure included in the
+    pname:pNext chain of pname:pEncodeInfo, if any.
+    Its elements are in increasing order of downsample factor: the element
+    with index `0` has the smallest downsample factor set in
+    pname:downsampleFactors, the element with index `1` the next larger one,
+    and so on.
+endif::VK_NV_video_encode_downsampled_pictures[]
   * Let `VkExtent2D maxCodingBlockSize` be the maximum codec-specific coding
     block size that may: be used by the video encode operation.
 ifdef::VK_KHR_video_encode_h264[]
@@ -1386,6 +1483,171 @@ ifdef::VK_KHR_video_encode_intra_refresh[]
     as returned by flink:vkGetPhysicalDeviceVideoCapabilitiesKHR for the
     video profile the bound video session was created with
 endif::VK_KHR_video_encode_intra_refresh[]
+ifdef::VK_NV_video_encode_downsampled_pictures[]
+  * [[VUID-vkCmdEncodeVideoKHR-pNext-12622]]
+    If the pname:pNext chain of pname:pEncodeInfo includes a
+    slink:VkVideoEncodeDownsampledPicturesInfoNV structure, then the bound
+    video session must: have been created with
+    ename:VK_VIDEO_SESSION_CREATE_ALLOW_ENCODE_DOWNSAMPLED_PICTURES_BIT_NV
+  * [[VUID-vkCmdEncodeVideoKHR-pNext-12623]]
+    If the pname:pNext chain of pname:pEncodeInfo includes a
+    slink:VkVideoEncodeDownsampledPicturesInfoNV structure, then its
+    pname:downsampleFactors member must: equal the
+    slink:VkVideoEncodeDownsampledPicturesSessionCreateInfoNV::pname:downsampleFactors
+    the bound video session was created with
+  * [[VUID-vkCmdEncodeVideoKHR-imageViewBinding-12624]]
+    The pname:imageViewBinding member of each element of
+    pname:specifiedDownsampledPictures must: be
+    <<video-profile-compatibility,compatible>> with the video profile the
+    bound video session was created with
+  * [[VUID-vkCmdEncodeVideoKHR-imageViewBinding-12625]]
+    The format of the pname:imageViewBinding member of each element of
+    pname:specifiedDownsampledPictures must: match the
+    slink:VkVideoSessionCreateInfoKHR::pname:pictureFormat the bound video
+    session was created with, or, if
+    slink:VkVideoEncodeDownsampledPicturesInfoNV::pname:components is
+    ename:VK_VIDEO_ENCODE_DOWNSAMPLED_PICTURE_COMPONENT_LUMA_BIT_NV, or is
+    ename:VK_VIDEO_ENCODE_DOWNSAMPLED_PICTURE_COMPONENT_CHROMA_BIT_NV and
+    pname:pictureFormat has two planes, the
+    <<encode-downsampled-single-plane-picture,single-plane downsampled
+    picture format>> of the plane holding that component
+  * [[VUID-vkCmdEncodeVideoKHR-imageViewBinding-12626]]
+    The pname:imageViewBinding member of each element of
+    pname:specifiedDownsampledPictures must: have been created with the
+    ename:VK_IMAGE_USAGE_VIDEO_ENCODE_SRC_BIT_KHR usage flag set
+  * [[VUID-vkCmdEncodeVideoKHR-imageViewBinding-12627]]
+    The image view specified by the pname:imageViewBinding member of each
+    element of pname:specifiedDownsampledPictures must: have been created
+    from an image created with a
+    slink:VkVideoEncodeDownsampledPictureImageCreateInfoNV structure in the
+    pname:pNext chain of slink:VkImageCreateInfo whose
+    pname:downsampleFactors member includes the downsample factor of that
+    element
+  * [[VUID-vkCmdEncodeVideoKHR-codedExtent-12628]]
+    The pname:codedExtent member of each element of
+    pname:specifiedDownsampledPictures must: equal the
+    <<encode-downsampled-coded-extent,downsampled coded extent>> with the
+    downsample factor of that element corresponding to
+    pname:pEncodeInfo->srcPictureResource.codedExtent
+  * [[VUID-vkCmdEncodeVideoKHR-codedOffset-12629]]
+    The pname:codedOffset member of each element of
+    pname:specifiedDownsampledPictures must: be an integer multiple of
+    pname:codedOffsetGranularity
+  * [[VUID-vkCmdEncodeVideoKHR-specifiedDownsampledPictures-12630]]
+    For each element of pname:specifiedDownsampledPictures that is not a
+    chroma-only <<encode-downsampled-single-plane-picture,single-plane
+    downsampled picture>>, the sum of pname:codedOffset.x and
+    pname:codedExtent.width must: be less than or equal to the width of the
+    image subresource <<video-image-subresource-reference,referred>> to by
+    that element
+  * [[VUID-vkCmdEncodeVideoKHR-specifiedDownsampledPictures-12631]]
+    For each element of pname:specifiedDownsampledPictures that is not a
+    chroma-only single-plane downsampled picture, the sum of
+    pname:codedOffset.y and pname:codedExtent.height must: be less than or
+    equal to the height of the image subresource
+    <<video-image-subresource-reference,referred>> to by that element
+  * [[VUID-vkCmdEncodeVideoKHR-specifiedDownsampledPictures-12632]]
+    For each element of pname:specifiedDownsampledPictures that is a
+    chroma-only single-plane downsampled picture, pname:codedOffset.x and
+    pname:codedOffset.y must: be integer multiples of the horizontal and
+    vertical chroma subsampling factors, respectively, of the
+    pname:pictureFormat the bound video session was created with
+  * [[VUID-vkCmdEncodeVideoKHR-specifiedDownsampledPictures-12633]]
+    For each element of pname:specifiedDownsampledPictures that is a
+    chroma-only single-plane downsampled picture, the sum of
+    pname:codedOffset.x and pname:codedExtent.width, rounded up to an
+    integer multiple of the horizontal chroma subsampling factor of
+    pname:pictureFormat and divided by that factor, must: be less than or
+    equal to the width of the image subresource
+    <<video-image-subresource-reference,referred>> to by that element, as
+    described in
+    <<encode-downsampled-single-plane-picture-coordinates,single-plane
+    picture coordinates>>
+  * [[VUID-vkCmdEncodeVideoKHR-specifiedDownsampledPictures-12634]]
+    For each element of pname:specifiedDownsampledPictures that is a
+    chroma-only single-plane downsampled picture, the sum of
+    pname:codedOffset.y and pname:codedExtent.height, rounded up to an
+    integer multiple of the vertical chroma subsampling factor of
+    pname:pictureFormat and divided by that factor, must: be less than or
+    equal to the height of the image subresource
+    <<video-image-subresource-reference,referred>> to by that element
+  * [[VUID-vkCmdEncodeVideoKHR-specifiedDownsampledPictures-12635]]
+    The image subresource <<video-image-subresource-reference,referred>> to
+    by each element of pname:specifiedDownsampledPictures must: not be the
+    same as the image subresource referred to by
+    pname:pEncodeInfo->srcPictureResource, by
+    pname:pEncodeInfo->pSetupReferenceSlot->pPictureResource if
+    pname:pEncodeInfo->pSetupReferenceSlot is not `NULL`, by the
+    pname:pPictureResource member of any element of
+    pname:pEncodeInfo->pReferenceSlots, or by any other element of
+    pname:specifiedDownsampledPictures
+  * [[VUID-vkCmdEncodeVideoKHR-pNext-12636]]
+    If the pname:pNext chain of pname:pEncodeInfo includes a
+    slink:VkVideoEncodeDownsampledPicturesInfoNV structure whose
+    pname:referenceSource member is not
+    ename:VK_VIDEO_ENCODE_DOWNSAMPLED_REFERENCE_SOURCE_NONE_NV, then
+    pname:referenceSource must: be one of the bits set in
+    slink:VkVideoEncodeDownsampledPicturesCapabilitiesNV::pname:supportedReferenceSources,
+    as returned by flink:vkGetPhysicalDeviceVideoCapabilitiesKHR for the
+    video profile the bound video session was created with
+  * [[VUID-vkCmdEncodeVideoKHR-pNext-12637]]
+    If the pname:pNext chain of pname:pEncodeInfo includes a
+    slink:VkVideoEncodeDownsampledPicturesInfoNV structure whose
+    pname:referenceSource member is
+    ename:VK_VIDEO_ENCODE_DOWNSAMPLED_REFERENCE_SOURCE_IMPLEMENTATION_BIT_NV,
+    pname:pEncodeInfo->pSetupReferenceSlot is not `NULL`, and
+    <<encode-ref-pic-setup,reference picture setup>> is requested, then the
+    image view specified by
+    pname:pEncodeInfo->pSetupReferenceSlot->pPictureResource->imageViewBinding
+    must: have been created from an image created with a
+    slink:VkVideoEncodeDownsampledPictureImageCreateInfoNV structure in the
+    pname:pNext chain of slink:VkImageCreateInfo whose
+    pname:downsampleFactors member includes all bits set in the
+    pname:downsampleFactors member of the
+    slink:VkVideoEncodeDownsampledPicturesInfoNV structure
+  * [[VUID-vkCmdEncodeVideoKHR-pNext-12638]]
+    If the pname:pNext chain of pname:pEncodeInfo includes a
+    slink:VkVideoEncodeDownsampledPicturesInfoNV structure whose
+    pname:referenceSource member is
+    ename:VK_VIDEO_ENCODE_DOWNSAMPLED_REFERENCE_SOURCE_IMPLEMENTATION_BIT_NV,
+    then the image view specified by the
+    pname:pPictureResource->imageViewBinding member of each element of
+    pname:pEncodeInfo->pReferenceSlots must: have been created from an image
+    created with a slink:VkVideoEncodeDownsampledPictureImageCreateInfoNV
+    structure in the pname:pNext chain of slink:VkImageCreateInfo whose
+    pname:downsampleFactors member includes all bits set in the
+    pname:downsampleFactors member of the
+    slink:VkVideoEncodeDownsampledPicturesInfoNV structure
+  * [[VUID-vkCmdEncodeVideoKHR-specifiedDownsampledPictures-12639]]
+    The image subresource <<video-image-subresource-reference,referred>> to
+    by each element of pname:specifiedDownsampledPictures must: be in the
+    ename:VK_IMAGE_LAYOUT_VIDEO_ENCODE_SRC_KHR layout at the time the video
+    encode operation is executed on the device
+ifdef::VK_KHR_unified_image_layouts[]
+    , unless the <<features-unifiedImageLayoutsVideo,
+    pname:unifiedImageLayoutsVideo>> feature is enabled, in which case it
+    may: be in the ename:VK_IMAGE_LAYOUT_GENERAL layout
+endif::VK_KHR_unified_image_layouts[]
+  * [[VUID-vkCmdEncodeVideoKHR-commandBuffer-12640]]
+    If pname:commandBuffer is an unprotected command buffer and
+    <<limits-protectedNoFault, pname:protectedNoFault>> is not supported,
+    then the pname:imageViewBinding member of each element of
+    pname:specifiedDownsampledPictures must: not have been created from a
+    protected image
+  * [[VUID-vkCmdEncodeVideoKHR-pNext-12641]]
+    If the pname:pNext chain of pname:pEncodeInfo includes a
+    slink:VkVideoEncodeDownsampledPicturesInfoNV structure, then its
+    pname:components member must: include all bits set in
+    slink:VkVideoEncodeDownsampledPicturesCapabilitiesNV::pname:requiredComponents,
+    as returned by flink:vkGetPhysicalDeviceVideoCapabilitiesKHR for the
+    video profile the bound video session was created with
+  * [[VUID-vkCmdEncodeVideoKHR-slotIndex-12642]]
+    The <<encode-downsampled-picture-mode,downsampled picture mode>> of the
+    video encode operation must: equal the downsampled picture mode recorded
+    for the picture reference of the DPB slot specified in the
+    pname:slotIndex member of each element of
+    pname:pEncodeInfo->pReferenceSlots
+endif::VK_NV_video_encode_downsampled_pictures[]
 ifdef::VK_KHR_video_encode_h264[]
   * [[VUID-vkCmdEncodeVideoKHR-pNext-08225]]
     If the bound video session was created with the video codec operation
@@ -3373,6 +3635,92 @@ endif::VK_KHR_video_encode_av1[]
 This Specification does not support quantization delta maps for any other
 video encode operation.
 
+ifdef::VK_NV_video_encode_rate_limited_quantization_map[]
+[[encode-rate-limited-quantization-delta-map]]
+==== Rate-Limited Quantization Delta Maps
+
+A quantization delta map is _rate-limited_ if the video encode operation
+using it is issued with a
+slink:VkVideoEncodeRateLimitedQuantizationMapInfoNV structure, with its
+pname:rateLimited member set to ename:VK_TRUE, included in the pname:pNext
+chain of the slink:VkVideoEncodeInfoKHR structure.
+
+The delta values of a rate-limited quantization delta map are guidance
+relative to the codec-specific quantization parameter values determined by
+rate control, such as the results of adaptive quantization, rather than
+offsets that have to be applied exactly.
+A rate-limited quantization delta map therefore allows the implementation to
+attenuate a delta value that its rate control algorithm cannot afford,
+whether the delta value decreases or increases the quantization parameter
+value.
+
+[[encode-rate-limited-quantization-delta-map-function]]
+If the configured <<encode-rate-control-modes,rate control mode>> is not
+ename:VK_VIDEO_ENCODE_RATE_CONTROL_MODE_DISABLED_BIT_KHR and the video
+encode operation is issued with a rate-limited quantization delta map, then,
+after the delta value [eq]#d# corresponding to a codec-specific coding block
+is added to the previously determined quantization parameter value [eq]#q#
+of the block, as described in the codec-specific sections referenced above,
+the implementation may: replace the resulting value [eq]#q {plus} d# with
+the following value:
+
+[eq]#q~lim~ = r(q,d)#
+
+Where [eq]#r# is an implementation-defined function, which may: also depend
+on implementation-specific rate control state, and for which the following
+are true for any such state:
+
+  * [eq]#min(q, q {plus} d) {leq} r(q,d) {leq} max(q, q {plus} d)#
+  * [eq]#d~1~ < d~2~ => r(q,d~1~) {leq} r(q,d~2~)#
+  * If
+    slink:VkVideoEncodeRateLimitedQuantizationMapCapabilitiesNV::pname:rateLimitedDeltaFlags
+    does not include
+    ename:VK_VIDEO_ENCODE_RATE_LIMITED_QUANTIZATION_MAP_LIMIT_NEGATIVE_DELTAS_BIT_NV
+    for the video profile, then [eq]#d < 0 => r(q,d) = q {plus} d#
+  * If
+    slink:VkVideoEncodeRateLimitedQuantizationMapCapabilitiesNV::pname:rateLimitedDeltaFlags
+    does not include
+    ename:VK_VIDEO_ENCODE_RATE_LIMITED_QUANTIZATION_MAP_LIMIT_POSITIVE_DELTAS_BIT_NV
+    for the video profile, then [eq]#d > 0 => r(q,d) = q {plus} d#
+
+[NOTE]
+====
+This means that a rate-limited quantization delta map can: have each delta
+value attenuated toward zero, but never has a delta value reversed or
+exceeded, applies a delta value of zero exactly, and never assigns a higher
+quantization parameter value to a block with a lower delta value than to a
+block with the same previously determined value and a higher delta value.
+Attenuating delta values of both signs allows the rate control algorithm to
+keep the balance of a map whose negative and positive delta values are
+designed to preserve the size of the encoded picture that rate control
+chose.
+====
+
+[NOTE]
+====
+Implementations are expected to limit delta values only as far as their rate
+control algorithm requires, so that the relative pattern of the map still
+takes effect.
+Marking a quantization delta map as rate-limited is an explicit choice that
+the application makes for each map, and quantization delta maps that are not
+rate-limited are applied exactly, as specified for quantization delta maps.
+====
+
+The clamping of the resulting value to the minimum and maximum values of the
+applied rate control layer and of the video profile, described in the
+codec-specific sections, applies to [eq]#q~lim~#.
+If the delta value is outside the range of supported delta values reported
+for the video profile, the quantization parameter value used for the block
+is undefined:, as for any other quantization delta map.
+
+If the configured rate control mode is
+ename:VK_VIDEO_ENCODE_RATE_CONTROL_MODE_DISABLED_BIT_KHR, or if
+slink:VkVideoEncodeRateLimitedQuantizationMapCapabilitiesNV::pname:rateLimitedDeltaFlags
+is `0` for the video profile, then [eq]#r(q,d) = q {plus} d#, that is, a
+rate-limited quantization delta map is applied in the same way as a
+quantization delta map that is not rate-limited.
+endif::VK_NV_video_encode_rate_limited_quantization_map[]
+
 
 [[encode-emphasis-map]]
 === Emphasis Maps
@@ -3530,6 +3878,75 @@ include::{generated}/api/structs/VkVideoEncodeAV1QuantizationMapCapabilitiesKHR.
 include::{generated}/validity/structs/VkVideoEncodeAV1QuantizationMapCapabilitiesKHR.adoc[]
 --
 endif::VK_KHR_video_encode_av1[]
+
+ifdef::VK_NV_video_encode_rate_limited_quantization_map[]
+[open,refpage='VkVideoEncodeRateLimitedQuantizationMapCapabilitiesNV',desc='Structure describing rate-limited quantization delta map capabilities for a video profile',type='structs']
+--
+When calling flink:vkGetPhysicalDeviceVideoCapabilitiesKHR with
+pname:pVideoProfile->videoCodecOperation specifying an encode operation, the
+sname:VkVideoEncodeRateLimitedQuantizationMapCapabilitiesNV structure can:
+be included in the pname:pNext chain of the slink:VkVideoCapabilitiesKHR
+structure to retrieve capabilities specific to
+<<encode-rate-limited-quantization-delta-map,rate-limited quantization delta
+maps>>.
+
+The sname:VkVideoEncodeRateLimitedQuantizationMapCapabilitiesNV structure is
+defined as:
+
+include::{generated}/api/structs/VkVideoEncodeRateLimitedQuantizationMapCapabilitiesNV.adoc[]
+
+  * pname:sType is a elink:VkStructureType value identifying this structure.
+  * pname:pNext is `NULL` or a pointer to a structure extending this
+    structure.
+  * pname:rateLimitedDeltaFlags is a bitmask of
+    elink:VkVideoEncodeRateLimitedQuantizationMapFlagBitsNV values
+    indicating the signs of the delta values that the implementation may:
+    limit in rate-limited quantization delta maps used with the video
+    profile, as described in
+    <<encode-rate-limited-quantization-delta-map-function, the rate-limited
+    quantization delta map rules>>.
+    Delta values of a sign that is not included are applied exactly.
+    If it is `0`, a rate-limited quantization delta map is applied in the
+    same way as a quantization delta map that is not rate-limited.
+
+[NOTE]
+====
+Applications do not need to check pname:rateLimitedDeltaFlags before marking
+a quantization delta map as rate-limited.
+It reports the signs of the delta values for which marking a map can: change
+the quantization parameter values used with the video profile.
+====
+
+include::{generated}/validity/structs/VkVideoEncodeRateLimitedQuantizationMapCapabilitiesNV.adoc[]
+--
+
+[open,refpage='VkVideoEncodeRateLimitedQuantizationMapFlagBitsNV',desc='Signs of delta values that rate-limited quantization delta maps can limit',type='enums']
+--
+Bits which can: be set in
+slink:VkVideoEncodeRateLimitedQuantizationMapCapabilitiesNV::pname:rateLimitedDeltaFlags,
+indicating the signs of the delta values that the implementation may: limit
+in <<encode-rate-limited-quantization-delta-map,rate-limited quantization
+delta maps>>, are:
+
+include::{generated}/api/enums/VkVideoEncodeRateLimitedQuantizationMapFlagBitsNV.adoc[]
+
+  * ename:VK_VIDEO_ENCODE_RATE_LIMITED_QUANTIZATION_MAP_LIMIT_NEGATIVE_DELTAS_BIT_NV
+    specifies that the implementation may: attenuate negative delta values,
+    which decrease quantization parameter values.
+  * ename:VK_VIDEO_ENCODE_RATE_LIMITED_QUANTIZATION_MAP_LIMIT_POSITIVE_DELTAS_BIT_NV
+    specifies that the implementation may: attenuate positive delta values,
+    which increase quantization parameter values.
+--
+
+[open,refpage='VkVideoEncodeRateLimitedQuantizationMapFlagsNV',desc='Bitmask of VkVideoEncodeRateLimitedQuantizationMapFlagBitsNV',type='flags']
+--
+include::{generated}/api/flags/VkVideoEncodeRateLimitedQuantizationMapFlagsNV.adoc[]
+
+tname:VkVideoEncodeRateLimitedQuantizationMapFlagsNV is a bitmask type for
+setting a mask of zero or more
+elink:VkVideoEncodeRateLimitedQuantizationMapFlagBitsNV.
+--
+endif::VK_NV_video_encode_rate_limited_quantization_map[]
 
 
 === Quantization Map Format Properties
@@ -3696,6 +4113,47 @@ include::{generated}/api/structs/VkVideoEncodeQuantizationMapInfoKHR.adoc[]
 
 include::{generated}/validity/structs/VkVideoEncodeQuantizationMapInfoKHR.adoc[]
 --
+
+ifdef::VK_NV_video_encode_rate_limited_quantization_map[]
+[open,refpage='VkVideoEncodeRateLimitedQuantizationMapInfoNV',desc='Structure specifying whether a quantization delta map is rate-limited',type='structs']
+--
+The sname:VkVideoEncodeRateLimitedQuantizationMapInfoNV structure can: be
+included in the pname:pNext chain of the slink:VkVideoEncodeInfoKHR
+structure passed to the flink:vkCmdEncodeVideoKHR command to specify whether
+the quantization delta map used by the issued video encode operations is
+<<encode-rate-limited-quantization-delta-map,rate-limited>>.
+
+The sname:VkVideoEncodeRateLimitedQuantizationMapInfoNV structure is defined
+as:
+
+include::{generated}/api/structs/VkVideoEncodeRateLimitedQuantizationMapInfoNV.adoc[]
+
+  * pname:sType is a elink:VkStructureType value identifying this structure.
+  * pname:pNext is `NULL` or a pointer to a structure extending this
+    structure.
+  * pname:rateLimited specifies whether the quantization delta map is
+    rate-limited.
+
+This structure is ignored unless slink:VkVideoEncodeInfoKHR::pname:flags
+includes ename:VK_VIDEO_ENCODE_WITH_QUANTIZATION_DELTA_MAP_BIT_KHR.
+In particular, it has no effect on the <<encode-emphasis-map,emphasis map>>
+used by a video encode operation issued with
+ename:VK_VIDEO_ENCODE_WITH_EMPHASIS_MAP_BIT_KHR.
+
+If this structure is not included in the pname:pNext chain of
+slink:VkVideoEncodeInfoKHR, the quantization delta map is not rate-limited.
+
+.Valid Usage
+****
+  * [[VUID-VkVideoEncodeRateLimitedQuantizationMapInfoNV-videoEncodeRateLimitedQuantizationMap-12643]]
+    If the <<features-videoEncodeRateLimitedQuantizationMap,
+    pname:videoEncodeRateLimitedQuantizationMap>> feature is not enabled,
+    pname:rateLimited must: be ename:VK_FALSE
+****
+
+include::{generated}/validity/structs/VkVideoEncodeRateLimitedQuantizationMapInfoNV.adoc[]
+--
+endif::VK_NV_video_encode_rate_limited_quantization_map[]
 endif::VK_KHR_video_encode_quantization_map[]
 
 
@@ -4020,3 +4478,1227 @@ include::{generated}/api/structs/VkVideoEncodeSessionRgbConversionCreateInfoVALV
 include::{generated}/validity/structs/VkVideoEncodeSessionRgbConversionCreateInfoVALVE.adoc[]
 --
 endif::VK_VALVE_video_encode_rgb_conversion[]
+
+
+ifdef::VK_NV_video_encode_downsampled_pictures[]
+[[encode-downsampled-pictures]]
+== Video Encode Downsampled Pictures
+
+Some implementations analyze the content of the pictures used by a video
+encode operation to determine the <<encode-operation-steps,derived encoding
+quality parameters>> and other implementation-dependent encoding decisions,
+for example in analysis stages, such as look-ahead, adaptive quantization,
+or hierarchical motion estimation, whose results guide
+<<encode-rate-control,rate control>> and motion search.
+Such an analysis may: be performed on lower-resolution versions of the
+<<encode-input-picture,encode input picture>> and of the
+<<active-reference-pictures,active reference pictures>>, and different
+analysis stages may: use different resolutions.
+The application can: provide lower-resolution versions of the encode input
+picture to video encode operations as _downsampled pictures_, and the
+implementation keeps lower-resolution versions of the reference pictures
+itself.
+
+[[encode-downsampled-picture]]
+A _downsampled picture_ represents the picture data of a
+<<video-picture-resources,video picture resource>>, its _full-resolution
+picture_, with its horizontal and vertical resolution both reduced by a
+<<encode-downsample-factor,downsample factor>> [eq]#k#, where [eq]#k# is
+`2`, `4`, `8`, or `16`.
+The downsampled pictures the application specifies to video encode
+operations are video picture resources, as follows:
+
+  * Each color component of the downsampled picture represents the same
+    color component of the full-resolution picture with its horizontal and
+    vertical resolution reduced by the factor [eq]#k#, preserving the chroma
+    subsampling.
+    The sample of a color component at coordinates [eq]#(x,y)#, relative to
+    the image subregion of the downsampled picture and in units of samples
+    of that color component, represents those of the samples of the same
+    color component at coordinates [eq]#(kx+i,ky+j)#, for all [eq]#i# and
+    [eq]#j# from `0` to [eq]#k-1#, relative to the image subregion of the
+    full-resolution picture, that are within that image subregion.
+  * The format of the downsampled picture is the
+    slink:VkVideoSessionCreateInfoKHR::pname:pictureFormat the video session
+    was created with, unless it is a
+    <<encode-downsampled-single-plane-picture,single-plane downsampled
+    picture>>.
+
+[[encode-downsampled-coded-extent]]
+The _downsampled coded extent_ with downsample factor [eq]#k# corresponding
+to a coded extent with width [eq]#w# and height [eq]#h# is the extent with
+width [eq]#{lceil}w / k{rceil}# and height [eq]#{lceil}h / k{rceil}#.
+
+[[encode-downsampled-single-plane-picture]]
+A downsampled picture the application specifies for a video encode operation
+whose slink:VkVideoEncodeDownsampledPicturesInfoNV::pname:components is a
+single color component can: instead hold only the plane of that color
+component, as a _single-plane downsampled picture_:
+
+  * If pname:components is
+    ename:VK_VIDEO_ENCODE_DOWNSAMPLED_PICTURE_COMPONENT_LUMA_BIT_NV, the
+    plane holding the luma component, plane 0 of
+    slink:VkVideoSessionCreateInfoKHR::pname:pictureFormat.
+  * If pname:components is
+    ename:VK_VIDEO_ENCODE_DOWNSAMPLED_PICTURE_COMPONENT_CHROMA_BIT_NV and
+    pname:pictureFormat has two planes, the plane holding both chroma
+    components, plane 1 of pname:pictureFormat.
+    With a three-plane pname:pictureFormat, a chroma-only downsampled
+    picture is not a single-plane downsampled picture.
+
+The _single-plane downsampled picture format_ of that plane is its
+<<formats-compatible-planes,compatible format>>, for example
+ename:VK_FORMAT_R8_UNORM for plane 0 and ename:VK_FORMAT_R8G8_UNORM for
+plane 1 of ename:VK_FORMAT_G8_B8R8_2PLANE_420_UNORM.
+The picture resource of a single-plane downsampled picture is either:
+
+  * A _single-plane downsampled picture view_: an image view with a
+    pname:subresourceRange.aspectMask of ename:VK_IMAGE_ASPECT_PLANE_0_BIT
+    or ename:VK_IMAGE_ASPECT_PLANE_1_BIT, selecting that plane, and the
+    single-plane downsampled picture format, of an image whose format is
+    pname:pictureFormat; or
+  * An image view of an image whose format is the single-plane downsampled
+    picture format, created with
+    slink:VkVideoEncodeDownsampledPictureImageCreateInfoNV.
+
+Every implementation that supports downsampled pictures accepts single-plane
+downsampled pictures; the video encode operation reads the plane as it would
+read that plane of a downsampled picture in pname:pictureFormat.
+
+[[encode-downsampled-single-plane-picture-coordinates]]
+The pname:codedOffset and pname:codedExtent of the picture resource of a
+single-plane downsampled picture, its
+<<encode-downsampled-coded-extent,downsampled coded extent>>,
+pname:codedOffsetGranularity, and
+slink:VkVideoEncodeDownsampledPicturesCapabilitiesNV::pname:downsampledPictureGranularity
+are in the coordinates of the downsampled picture in pname:pictureFormat, as
+for any other downsampled picture, not in texels of the plane.
+For a single-plane downsampled picture holding the chroma plane, a picture
+coordinate [eq]#(x,y)# corresponds to the plane texel [eq]#(x / s~x~, y /
+s~y~)#, where [eq]#s~x~# and [eq]#s~y~# are the horizontal and vertical
+chroma subsampling factors of pname:pictureFormat: the image subregion and
+every area the video encode operation accesses past it, given in picture
+coordinates, cover the plane texels obtained by dividing their offsets and
+their <<encode-picture-chroma-aligned-extent,chroma-aligned>> extents by
+these factors.
+For a single-plane downsampled picture holding the luma plane, picture
+coordinates and plane texels are the same.
+
+[NOTE]
+====
+For example, with a 1920{times}1080 encode input picture in
+ename:VK_FORMAT_G8_B8R8_2PLANE_420_UNORM and the 2X2 downsample factor, the
+pname:codedExtent of every downsampled encode input picture with that factor
+is 960{times}540, including that of a chroma-only single-plane downsampled
+picture.
+The chroma plane of that picture has 480{times}270 texels, so a separate
+ename:VK_FORMAT_R8G8_UNORM image of 480{times}270 texels, with
+pname:codedOffset [eq]#(0,0)#, holds it, as does the plane 1 view of a
+ename:VK_FORMAT_G8_B8R8_2PLANE_420_UNORM image of 960{times}540 texels.
+====
+
+[[encode-downsampled-input-picture]]
+The _downsampled encode input pictures_ of a video encode operation are the
+downsampled pictures the application specifies for it, one for each
+downsample factor of the video session: the downsampled encode input picture
+with downsample factor [eq]#k# is a downsampled picture whose
+full-resolution picture is the <<encode-input-picture,encode input picture>>
+of that video encode operation, and whose pname:codedExtent is the
+<<encode-downsampled-coded-extent,downsampled coded extent>> with factor
+[eq]#k# corresponding to the pname:codedExtent of the encode input picture.
+Specifying downsampled encode input pictures does not replace the encode
+input picture, which is always required.
+
+[NOTE]
+====
+A downsampled picture does not need its own image.
+Because a video picture resource refers to the mip level selected by the
+pname:baseMipLevel of its image view, the application can: store the
+downsampled encode input picture with downsample factor [eq]#2^n^# in mip
+level [eq]#n# of the image that holds the encode input picture in mip level
+`0`, for example with factors 2X2 and 4X4 in mip levels `1` and `2`.
+The application then:
+
+  * creates the encode input image with enough mip levels and with usages
+    that allow it to write them, in addition to
+    ename:VK_IMAGE_USAGE_VIDEO_ENCODE_SRC_BIT_KHR;
+  * writes each of these mip levels, for example with a compute shader,
+    before the video encode operation;
+  * specifies an image view with a pname:baseMipLevel of `0` as the encode
+    input picture, and, for each downsample factor, an image view of the
+    same image whose pname:baseMipLevel is the corresponding mip level as
+    the downsampled encode input picture with that factor.
+
+Mip levels are rounded down, while the downsampled coded extent rounds each
+dimension up, so the extent of mip level [eq]#n# needs to be at least the
+downsampled coded extent with factor [eq]#2^n^#; applications pad the extent
+of mip level `0` accordingly, for example to an integer multiple of the
+largest downsample factor they use multiplied by the chroma subsampling
+factor of the format in that dimension.
+
+[NOTE]
+====
+With a 4:2:0 format whose mip levels are also aligned down to the chroma
+subsampling, a base height of 1080 rows gives mip levels of 540, 270, and
+134 rows, while the downsampled coded extent with factor 8 has
+[eq]#{lceil}1080 / 8{rceil} = 135# rows, so mip level `3` is one row short
+even though 1080 is a multiple of 8.
+A base height of 1088 rows, a multiple of [eq]#8 {times} 2 = 16#, gives mip
+levels of 544, 272, and 136 rows, enough for 136 rows at factor 8 (each
+chroma plane of mip level `3` then has 68 rows).
+====
+
+Images with a format that requires a sampler {YCbCr} conversion have more
+than one mip level only with an extension that allows it, such as
+`apiext:VK_NV_ycbcr_image_mipmaps`, whose mip level sizing rule determines
+the extent of each level.
+====
+
+[[encode-downsampled-reference-picture]]
+The _downsampled reference pictures_ of a video encode operation that uses
+the <<encode-downsampled-reference-source,reference source>>
+ename:VK_VIDEO_ENCODE_DOWNSAMPLED_REFERENCE_SOURCE_IMPLEMENTATION_BIT_NV are
+the downsampled pictures, one for each downsample factor of the video
+session, that the implementation keeps in the
+<<encode-downsampled-reference-storage,downsampled reference storage>> of
+the image subresource of each of its reference pictures.
+The downsampled reference picture with downsample factor [eq]#k# of a
+reference picture represents the picture of that reference picture, and its
+extent is the <<encode-downsampled-coded-extent,downsampled coded extent>>
+with factor [eq]#k# corresponding to the pname:codedExtent of the reference
+picture.
+The video encode operation that <<dpb-slot-states,activates>> a DPB slot
+with a reconstructed picture can: write them, as described in
+<<encode-downsampled-reference-storage-contents>>.
+Downsampled reference pictures are not video picture resources: the
+application neither specifies nor accesses them.
+
+Downsampled pictures are not <<encode-input-picture,encode input pictures>>,
+<<reconstructed-picture,reconstructed pictures>>, or
+<<reference-picture,reference pictures>>, and they are not elements of the
+list of <<active-reference-pictures,active reference pictures>> or of the
+set of <<bound-reference-picture-resources,bound reference picture
+resources>>.
+Unless explicitly stated otherwise, rules defined for those pictures do not
+apply to downsampled pictures.
+In particular, the coded extent of a downsampled picture is not limited by
+slink:VkVideoCapabilitiesKHR::pname:minCodedExtent or by
+slink:VkVideoSessionCreateInfoKHR::pname:maxCodedExtent.
+Video coding operations never write downsampled pictures other than the
+downsampled reference pictures they store, and never use downsampled
+pictures for sample prediction or picture reconstruction of the encoded
+picture.
+
+[NOTE]
+====
+Implementations do not validate the picture data of downsampled pictures.
+Picture data that does not represent the full-resolution picture only
+affects the effectiveness of the encoding decisions made using it, as
+described in <<encode-downsampled-picture-access>>.
+====
+
+
+[[encode-downsampling-filter-class]]
+=== Downsampling Filter Classes
+
+The application can: use any filter to produce downsampled pictures and
+specifies the class of the filter used for each video encode operation.
+
+[open,refpage='VkVideoEncodeDownsamplingFilterClassNV',desc='Class of the filter used to produce downsampled pictures',type='enums']
+--
+Possible downsampling filter classes are:
+
+include::{generated}/api/enums/VkVideoEncodeDownsamplingFilterClassNV.adoc[]
+
+  * ename:VK_VIDEO_ENCODE_DOWNSAMPLING_FILTER_CLASS_LOW_PASS_NV specifies
+    that each sample of each color component of a downsampled picture is a
+    weighted combination of one or more samples of the same color component
+    of the full-resolution picture, computed by a filter that attenuates
+    spatial frequencies not representable at the reduced resolution.
+  * ename:VK_VIDEO_ENCODE_DOWNSAMPLING_FILTER_CLASS_POINT_SAMPLED_NV
+    specifies that each sample of each color component of a downsampled
+    picture is a copy of one of the samples of the full-resolution picture
+    that it <<encode-downsampled-picture,represents>>.
+
+[NOTE]
+====
+Filters of the ename:VK_VIDEO_ENCODE_DOWNSAMPLING_FILTER_CLASS_LOW_PASS_NV
+class include averaging the samples that each sample of a downsampled
+picture represents and bilinear, bicubic, or Lanczos filters, computed with
+any arithmetic precision and rounding, applied in one step or as a chain of
+smaller reductions, such as successive 2x2 reductions.
+====
+--
+
+The implementation may: use the specified filter class when interpreting the
+results of its analysis.
+If the specified filter class does not describe the filter used to produce a
+downsampled picture, only the effectiveness of the encoding decisions made
+by the implementation is affected.
+
+
+[[encode-downsample-factor]]
+=== Downsample Factors
+
+[open,refpage='VkVideoEncodeDownsampleFactorFlagBitsNV',desc='Downsample factors of downsampled pictures',type='enums']
+--
+The ratio between the resolution of a full-resolution picture and that of a
+downsampled picture representing it is its _downsample factor_.
+Possible downsample factors are:
+
+include::{generated}/api/enums/VkVideoEncodeDownsampleFactorFlagBitsNV.adoc[]
+
+  * ename:VK_VIDEO_ENCODE_DOWNSAMPLE_FACTOR_2X2_BIT_NV specifies that the
+    horizontal and vertical resolution are both reduced by a factor of two.
+  * ename:VK_VIDEO_ENCODE_DOWNSAMPLE_FACTOR_4X4_BIT_NV specifies that the
+    horizontal and vertical resolution are both reduced by a factor of four.
+  * ename:VK_VIDEO_ENCODE_DOWNSAMPLE_FACTOR_8X8_BIT_NV specifies that the
+    horizontal and vertical resolution are both reduced by a factor of
+    eight.
+  * ename:VK_VIDEO_ENCODE_DOWNSAMPLE_FACTOR_16X16_BIT_NV specifies that the
+    horizontal and vertical resolution are both reduced by a factor of
+    sixteen.
+--
+
+[open,refpage='VkVideoEncodeDownsampleFactorFlagsNV',desc='Bitmask of VkVideoEncodeDownsampleFactorFlagBitsNV',type='flags']
+--
+include::{generated}/api/flags/VkVideoEncodeDownsampleFactorFlagsNV.adoc[]
+
+tname:VkVideoEncodeDownsampleFactorFlagsNV is a bitmask type for setting a
+mask of zero or more elink:VkVideoEncodeDownsampleFactorFlagBitsNV.
+--
+
+[[encode-downsampled-session-factors]]
+Each video session created with
+ename:VK_VIDEO_SESSION_CREATE_ALLOW_ENCODE_DOWNSAMPLED_PICTURES_BIT_NV has a
+non-empty set of _downsample factors_, specified in
+slink:VkVideoEncodeDownsampledPicturesSessionCreateInfoNV::pname:downsampleFactors.
+Any non-empty set of the downsample factors the video profile supports can:
+be used, for example ename:VK_VIDEO_ENCODE_DOWNSAMPLE_FACTOR_4X4_BIT_NV and
+ename:VK_VIDEO_ENCODE_DOWNSAMPLE_FACTOR_8X8_BIT_NV without
+ename:VK_VIDEO_ENCODE_DOWNSAMPLE_FACTOR_2X2_BIT_NV.
+A video encode operation that specifies downsampled pictures specifies a
+downsampled encode input picture for every downsample factor of the video
+session, and the implementation keeps a downsampled reference picture for
+every downsample factor of the video session.
+
+
+[[encode-downsampled-picture-components]]
+=== Downsampled Picture Components
+
+[open,refpage='VkVideoEncodeDownsampledPictureComponentFlagBitsNV',desc='Color components of downsampled pictures',type='enums']
+--
+Bits which can: be set in
+slink:VkVideoEncodeDownsampledPicturesInfoNV::pname:components and related
+members, specifying color components of
+<<encode-downsampled-picture,downsampled pictures>>, are:
+
+include::{generated}/api/enums/VkVideoEncodeDownsampledPictureComponentFlagBitsNV.adoc[]
+
+  * ename:VK_VIDEO_ENCODE_DOWNSAMPLED_PICTURE_COMPONENT_LUMA_BIT_NV
+    specifies the luma (Y′) component.
+  * ename:VK_VIDEO_ENCODE_DOWNSAMPLED_PICTURE_COMPONENT_CHROMA_BIT_NV
+    specifies the chroma (C~B~ and C~R~) components.
+--
+
+[open,refpage='VkVideoEncodeDownsampledPictureComponentFlagsNV',desc='Bitmask of VkVideoEncodeDownsampledPictureComponentFlagBitsNV',type='flags']
+--
+include::{generated}/api/flags/VkVideoEncodeDownsampledPictureComponentFlagsNV.adoc[]
+
+tname:VkVideoEncodeDownsampledPictureComponentFlagsNV is a bitmask type for
+setting a mask of zero or more
+elink:VkVideoEncodeDownsampledPictureComponentFlagBitsNV.
+--
+
+The analysis of an implementation may: use only some of the color components
+of downsampled pictures; the components it uses are reported in
+slink:VkVideoEncodeDownsampledPicturesCapabilitiesNV::pname:requiredComponents.
+Each video encode operation specifies in
+slink:VkVideoEncodeDownsampledPicturesInfoNV::pname:components which color
+components of the downsampled encode input pictures the application produced
+for it represent their full-resolution pictures.
+The video encode operation only reads the color components of those
+downsampled pictures that are in both pname:components and
+pname:requiredComponents; the contents of the other color components do not
+affect it.
+
+[NOTE]
+====
+An implementation whose analysis only uses luma reports
+ename:VK_VIDEO_ENCODE_DOWNSAMPLED_PICTURE_COMPONENT_LUMA_BIT_NV in
+pname:requiredComponents, and an application can: then produce only the luma
+plane of its downsampled pictures, either in pictures of the format of the
+video session or as <<encode-downsampled-single-plane-picture,single-plane
+downsampled pictures>>.
+An application can: equally supply complete downsampled pictures, with every
+color component produced and set in pname:components, for example mip levels
+of the encode input picture; the implementation reads only the components it
+requires.
+====
+
+
+[[encode-downsampled-picture-images]]
+=== Downsampled Picture Images
+
+[open,refpage='VkVideoEncodeDownsampledPictureImageCreateInfoNV',desc='Structure specifying that an image is used for downsampled pictures',type='structs']
+--
+The sname:VkVideoEncodeDownsampledPictureImageCreateInfoNV structure is
+defined as:
+
+include::{generated}/api/structs/VkVideoEncodeDownsampledPictureImageCreateInfoNV.adoc[]
+
+  * pname:sType is a elink:VkStructureType value identifying this structure.
+  * pname:pNext is `NULL` or a pointer to a structure extending this
+    structure.
+  * pname:downsampleFactors is a bitmask of
+    elink:VkVideoEncodeDownsampleFactorFlagBitsNV values specifying the
+    <<encode-downsample-factor,downsample factors>> of the downsampled
+    pictures the image is used for or stores.
+
+If the pname:pNext chain of slink:VkImageCreateInfo includes a
+sname:VkVideoEncodeDownsampledPictureImageCreateInfoNV structure, then:
+
+  * If the usage of the image includes
+    ename:VK_IMAGE_USAGE_VIDEO_ENCODE_SRC_BIT_KHR, image subresources of the
+    image can: be used as <<encode-downsampled-input-picture,downsampled
+    encode input pictures>> with any of the specified downsample factors.
+    The implementation may: use the structure, together with the video
+    profiles and the usage of the image, to choose a memory layout for the
+    image, including its row pitch and any padding beyond the extent of its
+    image subresources, that accommodates the accesses described in
+    <<encode-downsampled-picture-access>>.
+  * If the usage of the image includes
+    ename:VK_IMAGE_USAGE_VIDEO_ENCODE_DPB_BIT_KHR, each image subresource of
+    the image has downsampled reference storage for the specified downsample
+    factors, as described below.
+    The application specifies the downsample factors of the video sessions
+    the image is used with, so that the implementation can: plan the storage
+    when the image is created.
+
+[[encode-downsampled-reference-storage]]
+The _downsampled reference storage_ of an image subresource is
+implementation-managed storage for one
+<<encode-downsampled-reference-picture,downsampled reference picture>> for
+each downsample factor specified when the image was created, written by
+video encode operations that use the image subresource as their
+<<reconstructed-picture,reconstructed picture>>.
+Downsampled reference storage is not an image subresource: it is not a mip
+level or array layer of the image, no image view or video picture resource
+can: refer to it, it has no format, image layout, or memory location visible
+to the application, and no command accesses it other than video encode
+operations, as described in
+<<encode-downsampled-reference-storage-contents>>.
+The implementation derives the size and layout of the downsampled reference
+storage of each image subresource from the image creation parameters alone:
+the pname:extent and pname:format of the image, the video profiles specified
+in the slink:VkVideoProfileListInfoKHR structure included in the pname:pNext
+chain of slink:VkImageCreateInfo, and pname:downsampleFactors.
+For each of these downsample factors, the downsampled reference storage
+covers the <<encode-downsampled-coded-extent,downsampled coded extent>> with
+that factor corresponding to every coded extent that a reconstructed picture
+held by the image subresource can: have, including any texels past that
+downsampled coded extent that the implementation accesses.
+The application does not size, pad, fill, or clear downsampled reference
+storage, and specifies no extent or format for it.
+The memory requirements of the image include the downsampled reference
+storage of its image subresources, which resides in the memory bound to the
+image.
+
+If the pname:pNext chain of slink:VkPhysicalDeviceImageFormatInfo2 includes
+a sname:VkVideoEncodeDownsampledPictureImageCreateInfoNV structure, then
+flink:vkGetPhysicalDeviceImageFormatProperties2 returns the image creation
+capabilities of images created with it.
+It returns ename:VK_ERROR_FORMAT_NOT_SUPPORTED if pname:downsampleFactors
+includes a downsample factor that is not in
+slink:VkVideoEncodeDownsampledPicturesCapabilitiesNV::pname:supportedDownsampleFactors
+for each video profile in the slink:VkVideoProfileListInfoKHR structure
+included in the same pname:pNext chain, or if pname:usage includes
+ename:VK_IMAGE_USAGE_VIDEO_ENCODE_DPB_BIT_KHR and
+slink:VkVideoEncodeDownsampledPicturesCapabilitiesNV::pname:supportedReferenceSources
+of any of these video profiles does not include
+ename:VK_VIDEO_ENCODE_DOWNSAMPLED_REFERENCE_SOURCE_IMPLEMENTATION_BIT_NV.
+If the pname:usage member of slink:VkPhysicalDeviceImageFormatInfo2 also
+includes ename:VK_IMAGE_USAGE_VIDEO_ENCODE_DPB_BIT_KHR, the returned
+slink:VkImageFormatProperties::pname:maxMipLevels is `1`; the structure does
+not reduce pname:maxMipLevels for images without that usage.
+The formats of the downsampled pictures the application specifies are the
+formats of the video session, or the
+<<encode-downsampled-single-plane-picture,single-plane downsampled picture
+formats>> of their planes, as described for
+<<encode-downsampled-picture,downsampled pictures>>, and downsampled
+reference storage has no application-visible format, so
+flink:vkGetPhysicalDeviceVideoFormatPropertiesKHR takes no structure for
+them.
+An image whose format is a single-plane downsampled picture format and whose
+usage includes ename:VK_IMAGE_USAGE_VIDEO_ENCODE_SRC_BIT_KHR can: be created
+with this structure, as described for
+<<resources-image-creation-limits,image creation>>; a single-plane
+downsampled picture view of an image in the video session format needs that
+image to be created with ename:VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT, as any
+view of one plane of a multi-planar image does.
+The structure describes the whole image: if a downsampled picture the
+application specifies is a mip level of an image whose other levels are used
+as full-resolution pictures, the image is created with it, and its layout
+remains valid for every usage the image is created with.
+An image created with ename:VK_IMAGE_USAGE_VIDEO_ENCODE_DPB_BIT_KHR usage
+and the structure has a single mip level, as it keeps its downsampled
+reference pictures in downsampled reference storage.
+
+include::{generated}/validity/structs/VkVideoEncodeDownsampledPictureImageCreateInfoNV.adoc[]
+--
+
+[NOTE]
+====
+Applications do not need to know how the implementation lays out such an
+image.
+The area of an image subresource past the coded extent of a downsampled
+picture the application specifies that the implementation may: read is
+bounded by
+slink:VkVideoEncodeDownsampledPicturesCapabilitiesNV::pname:downsampledPictureGranularity
+and by slink:VkVideoCapabilitiesKHR::pname:pictureAccessGranularity, as
+described in <<encode-downsampled-picture-access>>, so that applications
+can: fill or clear it.
+For downsampled reference storage, the implementation also chooses the
+representation its encoder needs, such as the format, the bit depth, the
+block layout, and the padding to the granularity of its analysis.
+====
+
+
+[[encode-downsampled-reference-source]]
+=== Downsampled Reference Picture Sources
+
+[open,refpage='VkVideoEncodeDownsampledReferenceSourceFlagBitsNV',desc='Sources of downsampled reference pictures',type='enums']
+--
+The sources of <<encode-downsampled-reference-picture,downsampled reference
+pictures>> are defined with the following enums:
+
+include::{generated}/api/enums/VkVideoEncodeDownsampledReferenceSourceFlagBitsNV.adoc[]
+
+  * ename:VK_VIDEO_ENCODE_DOWNSAMPLED_REFERENCE_SOURCE_NONE_NV specifies
+    that no downsampled reference pictures are used or stored.
+  * ename:VK_VIDEO_ENCODE_DOWNSAMPLED_REFERENCE_SOURCE_IMPLEMENTATION_BIT_NV
+    specifies that the implementation keeps the downsampled reference
+    pictures in the <<encode-downsampled-reference-storage,downsampled
+    reference storage>> of the image subresources of the reference pictures,
+    with the contents described in
+    <<encode-downsampled-reference-storage-contents>>.
+--
+
+[open,refpage='VkVideoEncodeDownsampledReferenceSourceFlagsNV',desc='Bitmask of VkVideoEncodeDownsampledReferenceSourceFlagBitsNV',type='flags']
+--
+include::{generated}/api/flags/VkVideoEncodeDownsampledReferenceSourceFlagsNV.adoc[]
+
+tname:VkVideoEncodeDownsampledReferenceSourceFlagsNV is a bitmask type for
+setting a mask of zero or more
+elink:VkVideoEncodeDownsampledReferenceSourceFlagBitsNV.
+--
+
+[NOTE]
+====
+With
+ename:VK_VIDEO_ENCODE_DOWNSAMPLED_REFERENCE_SOURCE_IMPLEMENTATION_BIT_NV,
+the application creates its DPB images with a
+slink:VkVideoEncodeDownsampledPictureImageCreateInfoNV structure, and the
+implementation keeps the downsampled reference pictures with each DPB
+picture.
+The application manages no downsampled pictures per DPB slot, specifies
+nothing in slink:VkVideoReferenceSlotInfoKHR, and can: reuse its downsampled
+encode input pictures as soon as the video encode operation that reads them
+completes.
+====
+
+
+[[encode-downsampled-reference-storage-contents]]
+=== Downsampled Reference Storage
+
+Video encode operations that include a
+slink:VkVideoEncodeDownsampledPicturesInfoNV structure whose
+pname:referenceSource is
+ename:VK_VIDEO_ENCODE_DOWNSAMPLED_REFERENCE_SOURCE_IMPLEMENTATION_BIT_NV in
+the pname:pNext chain of slink:VkVideoEncodeInfoKHR use
+<<encode-downsampled-reference-storage,downsampled reference storage>> as
+follows:
+
+  * If <<encode-ref-pic-setup,reference picture setup>> is requested, the
+    video encode operation may: write, for each downsample factor of the
+    video session, the downsampled reference picture with that factor of its
+    <<reconstructed-picture,reconstructed picture>> to the downsampled
+    reference storage of the image subresource referred to by
+    slink:VkVideoEncodeInfoKHR::pname:pSetupReferenceSlot->pPictureResource.
+  * For each element of slink:VkVideoEncodeInfoKHR::pname:pReferenceSlots
+    and each downsample factor of the video session, the downsampled
+    reference picture with that factor is the one stored in the downsampled
+    reference storage of the image subresource referred to by the
+    pname:pPictureResource member of that element, which the video encode
+    operation may: read.
+    It applies to every active reference picture derived from that element
+    according to the <<encode-codec-specific-semantics,codec-specific
+    semantics>>.
+
+The picture data the implementation writes to a downsampled reference
+picture is implementation-dependent: it is derived from the result of its
+analysis of the downsampled encode input picture with the same downsample
+factor, for example a reduced-resolution reconstruction, or from that
+downsampled encode input picture itself.
+The implementation copies whatever it uses: once the video encode operation
+completes, the downsampled reference picture does not depend on the
+downsampled encode input pictures, which the application can: then modify or
+reuse.
+
+The contents of the downsampled reference storage of an image subresource
+for a downsample factor are the downsampled reference picture written for
+that factor by the most recent video encode operation that used the image
+subresource as its reconstructed picture, if that video encode operation
+wrote it.
+Otherwise, they are undefined:.
+In particular, they are undefined: if that video encode operation did not
+request reference picture setup, did not include a
+slink:VkVideoEncodeDownsampledPicturesInfoNV structure whose
+pname:referenceSource is
+ename:VK_VIDEO_ENCODE_DOWNSAMPLED_REFERENCE_SOURCE_IMPLEMENTATION_BIT_NV in
+the pname:pNext chain of slink:VkVideoEncodeInfoKHR,
+<<encode-unsuccessful,completed unsuccessfully>>, used a reconstructed
+picture whose pname:codedExtent differs from
+slink:VkVideoEncodeInfoKHR::pname:srcPictureResource.codedExtent, in which
+case the video encode operation does not write the downsampled reference
+pictures, or did not write the downsampled reference picture for
+implementation-dependent reasons, as described in
+<<encode-downsampled-picture-access>>.
+The contents of the downsampled reference storage of an image subresource
+also become undefined: whenever the contents of the image subresource become
+undefined:, such as by an image layout transition from
+ename:VK_IMAGE_LAYOUT_UNDEFINED or by memory aliasing, and whenever a
+command other than a video encode operation that uses the image subresource
+as its reconstructed picture writes to the image subresource.
+
+Video encode operations access the downsampled reference storage of an image
+subresource as part of their accesses to that image subresource, and these
+accesses are synchronized as those accesses: writing a downsampled reference
+picture is part of the write access to the reconstructed picture, and
+reading one is part of the read access to the reference picture, in the
+ename:VK_PIPELINE_STAGE_2_VIDEO_ENCODE_BIT_KHR stage with access
+ename:VK_ACCESS_2_VIDEO_ENCODE_WRITE_BIT_KHR and
+ename:VK_ACCESS_2_VIDEO_ENCODE_READ_BIT_KHR, respectively.
+Memory dependencies, image layout transitions, and queue family ownership
+transfers of the image subresource apply to its downsampled reference
+storage, and the downsampled reference storage needs no synchronization of
+its own.
+
+[NOTE]
+====
+Applications do not need to track which image subresources hold downsampled
+reference pictures.
+A DPB slot activated by a video encode operation that did not specify
+downsampled pictures, or that specified
+ename:VK_VIDEO_ENCODE_DOWNSAMPLED_REFERENCE_SOURCE_NONE_NV, holds none, and
+reading downsampled reference storage whose contents are undefined: only
+affects the encoding decisions of the implementation, never whether the
+bitstream is compliant, as described in
+<<encode-downsampled-picture-access>>; implementations can: keep track of
+the downsampled reference pictures their video encode operations wrote.
+====
+
+
+[[encode-downsampled-picture-mode]]
+=== Downsampled Picture Mode
+
+The _downsampled picture mode_ of a video encode operation is one of the
+following:
+
+  * _Full resolution_, if the pname:pNext chain of
+    slink:VkVideoEncodeInfoKHR does not include a
+    slink:VkVideoEncodeDownsampledPicturesInfoNV structure.
+  * _Downsampled_, if it includes such a structure, together with the values
+    of its pname:referenceSource, pname:components, and pname:filterClass
+    members.
+
+Two downsampled picture modes are equal if both are full resolution, or if
+both are downsampled with equal pname:referenceSource, pname:components, and
+pname:filterClass values.
+
+A DPB slot activated by a video encode operation records the downsampled
+picture mode of that video encode operation together with its
+<<dpb-slot-states,picture reference>>.
+
+The analysis of a video encode operation reads the encode input picture or
+the downsampled encode input pictures together with the corresponding data
+of its reference pictures, so all of them need to be at the same resolution.
+The downsampled reference pictures the implementation keeps for a reference
+picture are also derived from downsampled encode input pictures with the
+color components and the filter class of the video encode operation that
+reconstructed it, so these need to match as well.
+Therefore, every reference picture a video encode operation uses has to have
+been reconstructed by a video encode operation with the same downsampled
+picture mode.
+This is the only restriction: consecutive video encode operations can: have
+different downsampled picture modes, as long as each of them uses only
+reference pictures reconstructed with its own downsampled picture mode.
+
+[NOTE]
+====
+The simplest way for an application to start or stop specifying downsampled
+pictures in the middle of a video stream is at a video encode operation that
+uses no reference pictures, such as one that encodes an IDR picture or an
+AV1 key frame, specifying the same pname:referenceSource, pname:components,
+and pname:filterClass to every video encode operation until the next such
+change.
+A video encode operation that changes the downsampled picture mode can: also
+use reference pictures, if all of them were reconstructed with its new mode,
+for example in a stream that alternates the mode between independent chains
+of reference pictures.
+In a video stream in which every video encode operation after the first one
+uses reference pictures reconstructed by the preceding video encode
+operations, such as a stream that uses
+ifdef::VK_KHR_video_encode_intra_refresh[]
+<<encode-intra-refresh,intra refresh>>
+endif::VK_KHR_video_encode_intra_refresh[]
+ifndef::VK_KHR_video_encode_intra_refresh[]
+intra refresh
+endif::VK_KHR_video_encode_intra_refresh[]
+instead of periodic IDR pictures, the downsampled picture mode stays the
+same for the whole video stream, unless the application inserts a video
+encode operation that uses no reference pictures.
+====
+
+
+[[encode-downsampled-picture-access]]
+=== Accessing Downsampled Pictures
+
+If the pname:pNext chain of slink:VkVideoEncodeInfoKHR includes a
+slink:VkVideoEncodeDownsampledPicturesInfoNV structure, then the video
+encode operation may: read the
+<<encode-downsampled-input-picture,downsampled encode input pictures>>
+specified by its pname:pDownsampledInputPictures member in the
+ename:VK_PIPELINE_STAGE_2_VIDEO_ENCODE_BIT_KHR stage with access
+ename:VK_ACCESS_2_VIDEO_ENCODE_READ_BIT_KHR, and, if its
+pname:referenceSource is
+ename:VK_VIDEO_ENCODE_DOWNSAMPLED_REFERENCE_SOURCE_IMPLEMENTATION_BIT_NV,
+read and write <<encode-downsampled-reference-storage,downsampled reference
+storage>> as described in <<encode-downsampled-reference-storage-contents>>.
+If it does not include such a structure, then the video encode operation
+does not access any downsampled picture.
+
+The implementation may: access any, some, or none of the downsampled
+pictures specified for a video encode operation, for
+implementation-dependent reasons.
+It does not access any downsampled picture or downsampled reference storage
+if the width or the height of
+slink:VkVideoEncodeInfoKHR::pname:srcPictureResource.codedExtent is less
+than that of
+slink:VkVideoEncodeDownsampledPicturesCapabilitiesNV::pname:minEncodeInputCodedExtent,
+as returned by flink:vkGetPhysicalDeviceVideoCapabilitiesKHR for the video
+profile the video session was created with.
+The valid usage requirements of specified downsampled pictures, and the
+synchronization requirements of the downsampled pictures the video encode
+operation may: read or write, apply regardless of whether the implementation
+accesses them.
+
+Accesses to the downsampled encode input pictures happen at the granularity
+indicated by slink:VkVideoCapabilitiesKHR::pname:pictureAccessGranularity,
+as for any video picture resource.
+In addition, the implementation may: use texels of the image subresource
+outside the image subregion of a downsampled encode input picture, up to its
+pname:codedExtent rounded up to the next integer multiple of
+slink:VkVideoEncodeDownsampledPicturesCapabilitiesNV::pname:downsampledPictureGranularity,
+in texels of that downsampled picture, as returned by
+flink:vkGetPhysicalDeviceVideoCapabilitiesKHR for the video profile the
+video session was created with.
+If such texels are outside of the bounds of the image subresource, their
+values may: be undefined:.
+
+[[encode-picture-edge-replication]]
+The implementation uses the values that texels outside the image subregion
+of a picture have in the image subresource, or values it derives itself by
+replicating the texels at the edge of the image subregion (_edge
+replication_), as follows:
+
+  * For the <<encode-input-picture,encode input picture>>, the
+    implementation uses the values in the image subresource if
+    slink:VkVideoEncodeDownsampledPicturesCapabilitiesNV::pname:flags
+    includes
+    ename:VK_VIDEO_ENCODE_DOWNSAMPLED_PICTURES_CAPABILITY_ENCODE_INPUT_MARGIN_READ_BIT_NV,
+    and edge replication otherwise, beyond the
+    <<encode-picture-chroma-aligned-extent,chroma-aligned extent>>.
+  * For the <<encode-downsampled-input-picture,downsampled encode input
+    pictures>>, the implementation uses the values in the image subresource
+    if slink:VkVideoEncodeDownsampledPicturesCapabilitiesNV::pname:flags
+    includes
+    ename:VK_VIDEO_ENCODE_DOWNSAMPLED_PICTURES_CAPABILITY_DOWNSAMPLED_MARGIN_READ_BIT_NV,
+    and edge replication otherwise, beyond the
+    <<encode-picture-chroma-aligned-extent,chroma-aligned extent>>.
+  * For <<encode-downsampled-reference-picture,downsampled reference
+    pictures>>, the implementation uses the values that the video encode
+    operation that wrote them produced, including those past their extent:
+    the video encode operation that writes a downsampled reference picture
+    produces its margin itself.
+
+The flags are those returned by
+flink:vkGetPhysicalDeviceVideoCapabilitiesKHR for the video profile the
+video session was created with.
+[[encode-picture-chroma-aligned-extent]]
+The _chroma-aligned extent_ of a picture is its pname:codedExtent rounded
+up, in each dimension, to the next integer multiple of the horizontal and
+vertical chroma subsampling factors of the picture format (for example 2 and
+2 for a 4:2:0 format).
+Where the implementation uses edge replication, it still uses the values
+that texels between the image subregion and the chroma-aligned extent have
+in the image subresource.
+Where the implementation uses the values in the image subresource, the
+application should: set each texel outside the image subregion, up to the
+granularity, to the value of the texel of the image subregion whose
+coordinates are its own coordinates clamped to the image subregion; where
+the implementation uses edge replication, the application should: do so for
+the texels up to the chroma-aligned extent.
+
+[NOTE]
+====
+The analysis the implementation performs on downsampled pictures treats the
+texels up to the granularity as part of the picture.
+Other values, such as those of a cleared image, form an artificial edge in
+the last coding blocks of each row and column, which might make the results
+of the analysis inaccurate, most noticeably when the coded extent is small.
+====
+
+The implementation uses downsampled pictures only as input to its analysis
+determining derived encoding quality parameters and other
+implementation-dependent encoding decisions.
+The picture data of downsampled pictures, including any undefined: texel
+values, the specified filter class and reference source, and whether
+downsampled pictures are specified or accessed must: not have an effect on
+whether the video encode operation produces a compliant bitstream, and must:
+not have any other effects on the encoded picture data beyond what may:
+otherwise result from encoding decisions the implementation makes.
+
+ifdef::VK_KHR_video_encode_quantization_map[]
+<<encode-quantization-map,Quantization maps>> remain specified relative to
+the encode input picture; the implementation may: also use them in its
+analysis of downsampled pictures.
+endif::VK_KHR_video_encode_quantization_map[]
+
+Using downsampled pictures does not change the number of video encode
+operations issued by flink:vkCmdEncodeVideoKHR, and the analysis produces no
+query results: queries, including video encode feedback and result status
+queries, report only on the video encode operation and the bitstream data it
+writes.
+Intermediate data produced by the analysis is not observable by the
+application: downsampled reference pictures are stored in
+<<encode-downsampled-reference-storage,downsampled reference storage>>, and
+any other intermediate data is stored in implementation-internal storage,
+such as video session memory.
+
+Downsampled pictures and the members of
+slink:VkVideoEncodeDownsampledPicturesInfoNV are not part of the
+<<encode-rate-control-state,rate control state>>.
+Starting or stopping to specify them, which is subject only to the reference
+picture rule described in <<encode-downsampled-picture-mode>>, does not
+require flink:vkCmdControlVideoCodingKHR or a video session reset, and does
+not change the state of DPB slots.
+
+[NOTE]
+====
+Video sessions created with
+ename:VK_VIDEO_SESSION_CREATE_ALLOW_ENCODE_DOWNSAMPLED_PICTURES_BIT_NV may:
+have additional memory requirements reported by
+flink:vkGetVideoSessionMemoryRequirementsKHR, depending on their downsample
+factors.
+====
+
+
+[[encode-downsampled-picture-capabilities]]
+=== Downsampled Picture Capabilities
+
+[open,refpage='VkVideoEncodeDownsampledPicturesCapabilitiesNV',desc='Structure describing video encode downsampled picture capabilities for a video profile',type='structs']
+--
+When calling flink:vkGetPhysicalDeviceVideoCapabilitiesKHR with
+pname:pVideoProfile->videoCodecOperation specifying an encode operation, the
+slink:VkVideoEncodeDownsampledPicturesCapabilitiesNV structure can: be
+included in the pname:pNext chain of the slink:VkVideoCapabilitiesKHR
+structure to retrieve capabilities specific to video encode downsampled
+pictures.
+
+The sname:VkVideoEncodeDownsampledPicturesCapabilitiesNV structure is
+defined as:
+
+include::{generated}/api/structs/VkVideoEncodeDownsampledPicturesCapabilitiesNV.adoc[]
+
+  * pname:sType is a elink:VkStructureType value identifying this structure.
+  * pname:pNext is `NULL` or a pointer to a structure extending this
+    structure.
+  * pname:flags is a bitmask of
+    elink:VkVideoEncodeDownsampledPicturesCapabilityFlagBitsNV values
+    indicating the supported downsampled picture capabilities.
+  * pname:supportedReferenceSources is a bitmask of
+    elink:VkVideoEncodeDownsampledReferenceSourceFlagBitsNV values
+    indicating the supported
+    <<encode-downsampled-reference-source,downsampled reference picture
+    sources>>.
+  * pname:minEncodeInputCodedExtent is the minimum coded extent of the
+    <<encode-input-picture,encode input picture>> for which the
+    implementation may: use downsampled pictures, as described in
+    <<encode-downsampled-picture-access>>.
+  * pname:supportedDownsampleFactors is a bitmask of
+    elink:VkVideoEncodeDownsampleFactorFlagBitsNV values indicating the
+    supported <<encode-downsample-factor,downsample factors>>.
+  * pname:requiredComponents is a bitmask of
+    elink:VkVideoEncodeDownsampledPictureComponentFlagBitsNV values
+    indicating the <<encode-downsampled-picture-components,color
+    components>> of downsampled pictures that the implementation uses.
+  * pname:downsampledPictureGranularity is the granularity, in texels of
+    each downsampled picture, up to which the implementation may: use texels
+    outside the image subregion of a downsampled picture, as described in
+    <<encode-downsampled-picture-access>>.
+
+The video profile includes the tuning mode specified in
+slink:VkVideoEncodeUsageInfoKHR::pname:tuningMode; therefore, these
+capabilities may: differ between video profiles that only differ in their
+tuning mode.
+
+If pname:flags does not include
+ename:VK_VIDEO_ENCODE_DOWNSAMPLED_PICTURES_CAPABILITY_DOWNSAMPLED_INPUT_BIT_NV,
+then pname:flags includes no other bit than
+ename:VK_VIDEO_ENCODE_DOWNSAMPLED_PICTURES_CAPABILITY_ENCODE_INPUT_MARGIN_READ_BIT_NV,
+pname:supportedReferenceSources, pname:supportedDownsampleFactors, and
+pname:requiredComponents are `0`, pname:minEncodeInputCodedExtent is equal
+to slink:VkVideoCapabilitiesKHR::pname:maxCodedExtent, and
+pname:downsampledPictureGranularity is equal to {1,1}.
+Otherwise, pname:supportedDownsampleFactors includes
+ename:VK_VIDEO_ENCODE_DOWNSAMPLE_FACTOR_2X2_BIT_NV, pname:requiredComponents
+is not `0`, and the width and height of pname:downsampledPictureGranularity
+are greater than `0`.
+In all cases, the width and height of pname:minEncodeInputCodedExtent are
+greater than or equal to those of
+slink:VkVideoCapabilitiesKHR::pname:minCodedExtent and less than or equal to
+those of slink:VkVideoCapabilitiesKHR::pname:maxCodedExtent.
+
+If pname:supportedReferenceSources includes
+ename:VK_VIDEO_ENCODE_DOWNSAMPLED_REFERENCE_SOURCE_IMPLEMENTATION_BIT_NV,
+then the implementation supports creating the images used for DPB pictures
+with the video profile with a
+slink:VkVideoEncodeDownsampledPictureImageCreateInfoNV structure: for each
+sname:VkVideoFormatPropertiesKHR entry returned by
+flink:vkGetPhysicalDeviceVideoFormatPropertiesKHR when called with the
+pname:imageUsage member of its pname:pVideoFormatInfo parameter containing
+ename:VK_IMAGE_USAGE_VIDEO_ENCODE_DPB_BIT_KHR, and with a
+slink:VkVideoProfileListInfoKHR structure specified in the pname:pNext chain
+of its pname:pVideoFormatInfo parameter whose pname:pProfiles member
+contains only the video profile,
+flink:vkGetPhysicalDeviceImageFormatProperties2 succeeds when called with
+the slink:VkPhysicalDeviceImageFormatInfo2 structure derived from that entry
+as described in <<video-format-capabilities>>, with a
+sname:VkVideoEncodeDownsampledPictureImageCreateInfoNV structure whose
+pname:downsampleFactors is any non-empty set of the bits set in
+pname:supportedDownsampleFactors also included in its pname:pNext chain.
+An implementation whose DPB images cannot: hold downsampled reference
+storage reports pname:supportedReferenceSources as `0`; video encode
+operations then use only the downsampled encode input pictures.
+
+include::{generated}/validity/structs/VkVideoEncodeDownsampledPicturesCapabilitiesNV.adoc[]
+--
+
+[open,refpage='VkVideoEncodeDownsampledPicturesCapabilityFlagBitsNV',desc='Video encode downsampled picture capability flags',type='enums']
+--
+Bits which may: be set in
+slink:VkVideoEncodeDownsampledPicturesCapabilitiesNV::pname:flags,
+indicating the downsampled picture capabilities supported, are:
+
+include::{generated}/api/enums/VkVideoEncodeDownsampledPicturesCapabilityFlagBitsNV.adoc[]
+
+  * ename:VK_VIDEO_ENCODE_DOWNSAMPLED_PICTURES_CAPABILITY_DOWNSAMPLED_INPUT_BIT_NV
+    specifies that <<encode-downsampled-picture,downsampled pictures>> can:
+    be specified to video encode operations using the video profile, and
+    that the implementation may: use the downsampled encode input pictures
+    in such video encode operations.
+  * ename:VK_VIDEO_ENCODE_DOWNSAMPLED_PICTURES_CAPABILITY_IMPLEMENTATION_DOWNSAMPLING_BIT_NV
+    specifies that the implementation performs its reduced-resolution
+    analysis also in video encode operations that do not specify downsampled
+    pictures, and for the downsample factors its analysis uses that are not
+    downsample factors of the video session, deriving the reduced-resolution
+    pictures it needs from the encode input picture and the reference
+    pictures itself.
+    Applications then do not need to create separate images for downsampled
+    pictures to obtain the analysis; whether specifying them still reduces
+    the work of the video encode operation is indicated by
+    slink:VkVideoEncodeQualityLevelDownsampledPicturesPropertiesNV::pname:prefersDownsampledPictures.
+    This applies to video encode operations of video sessions created with
+    ename:VK_VIDEO_SESSION_CREATE_ALLOW_ENCODE_DOWNSAMPLED_PICTURES_BIT_NV.
+  * ename:VK_VIDEO_ENCODE_DOWNSAMPLED_PICTURES_CAPABILITY_ENCODE_INPUT_MARGIN_READ_BIT_NV
+    specifies that the implementation uses the texels of the
+    <<encode-input-picture,encode input picture>> outside its image
+    subregion, up to its pname:codedExtent rounded up to the next integer
+    multiple of
+    slink:VkVideoEncodeCapabilitiesKHR::pname:encodeInputPictureGranularity,
+    with the values they have in the image subresource, so that the
+    application fills them as described in
+    <<encode-picture-edge-replication>>.
+  * ename:VK_VIDEO_ENCODE_DOWNSAMPLED_PICTURES_CAPABILITY_DOWNSAMPLED_MARGIN_READ_BIT_NV
+    specifies that the implementation uses the texels of the
+    <<encode-downsampled-input-picture,downsampled encode input pictures>>
+    outside their image subregions, up to their pname:codedExtent rounded up
+    to the next integer multiple of
+    slink:VkVideoEncodeDownsampledPicturesCapabilitiesNV::pname:downsampledPictureGranularity,
+    with the values they have in the image subresource, so that the
+    application fills them as described in
+    <<encode-picture-edge-replication>>.
+--
+
+[open,refpage='VkVideoEncodeDownsampledPicturesCapabilityFlagsNV',desc='Bitmask of VkVideoEncodeDownsampledPicturesCapabilityFlagBitsNV',type='flags']
+--
+include::{generated}/api/flags/VkVideoEncodeDownsampledPicturesCapabilityFlagsNV.adoc[]
+
+tname:VkVideoEncodeDownsampledPicturesCapabilityFlagsNV is a bitmask type
+for setting a mask of zero or more
+elink:VkVideoEncodeDownsampledPicturesCapabilityFlagBitsNV.
+--
+
+
+[[encode-downsampled-picture-recommendations]]
+=== Downsampled Picture Recommendations
+
+[open,refpage='VkVideoEncodeQualityLevelDownsampledPicturesPropertiesNV',desc='Structure describing downsampled picture recommendations for a video encode quality level',type='structs']
+--
+When calling flink:vkGetPhysicalDeviceVideoEncodeQualityLevelPropertiesKHR,
+the slink:VkVideoEncodeQualityLevelDownsampledPicturesPropertiesNV structure
+can: be included in the pname:pNext chain of the
+slink:VkVideoEncodeQualityLevelPropertiesKHR structure to retrieve
+recommendations for the use of downsampled pictures with the video encode
+quality level.
+
+The sname:VkVideoEncodeQualityLevelDownsampledPicturesPropertiesNV structure
+is defined as:
+
+include::{generated}/api/structs/VkVideoEncodeQualityLevelDownsampledPicturesPropertiesNV.adoc[]
+
+  * pname:sType is a elink:VkStructureType value identifying this structure.
+  * pname:pNext is `NULL` or a pointer to a structure extending this
+    structure.
+  * pname:prefersDownsampledPictures indicates whether the implementation
+    recommends specifying <<encode-downsampled-picture,downsampled
+    pictures>> to video encode operations using the video encode quality
+    level.
+  * pname:preferredReferenceSource is the
+    <<encode-downsampled-reference-source,downsampled reference picture
+    source>> the implementation recommends for such video encode operations.
+  * pname:usedDownsampleFactors is a bitmask of
+    elink:VkVideoEncodeDownsampleFactorFlagBitsNV values indicating the
+    <<encode-downsample-factor,downsample factors>> whose downsampled
+    pictures the analysis of the implementation uses with the video encode
+    quality level.
+
+If slink:VkVideoEncodeDownsampledPicturesCapabilitiesNV::pname:flags, as
+returned by flink:vkGetPhysicalDeviceVideoCapabilitiesKHR for the video
+profile, does not include
+ename:VK_VIDEO_ENCODE_DOWNSAMPLED_PICTURES_CAPABILITY_DOWNSAMPLED_INPUT_BIT_NV,
+then pname:prefersDownsampledPictures is ename:VK_FALSE and
+pname:usedDownsampleFactors is `0`.
+Otherwise, pname:usedDownsampleFactors only includes bits set in
+slink:VkVideoEncodeDownsampledPicturesCapabilitiesNV::pname:supportedDownsampleFactors,
+and if pname:prefersDownsampledPictures is ename:VK_TRUE, it is not `0`.
+If pname:prefersDownsampledPictures is ename:VK_FALSE, then
+pname:preferredReferenceSource is
+ename:VK_VIDEO_ENCODE_DOWNSAMPLED_REFERENCE_SOURCE_NONE_NV.
+Otherwise, pname:preferredReferenceSource is either
+ename:VK_VIDEO_ENCODE_DOWNSAMPLED_REFERENCE_SOURCE_NONE_NV or one of the
+bits set in
+slink:VkVideoEncodeDownsampledPicturesCapabilitiesNV::pname:supportedReferenceSources.
+
+[NOTE]
+====
+Specifying downsampled pictures is never required, and the implementation
+may: ignore the downsampled pictures specified for any video encode
+operation.
+The video encode quality level of a video session can: change with
+flink:vkCmdControlVideoCodingKHR, while
+ename:VK_VIDEO_SESSION_CREATE_ALLOW_ENCODE_DOWNSAMPLED_PICTURES_BIT_NV and
+the downsample factors of the video session are fixed at video session
+creation; therefore, applications need to consider every video encode
+quality level they intend to use when creating the video session, for
+example by using the union of their pname:usedDownsampleFactors as the
+downsample factors of the video session.
+====
+
+include::{generated}/validity/structs/VkVideoEncodeQualityLevelDownsampledPicturesPropertiesNV.adoc[]
+--
+
+
+[[encode-downsampled-session]]
+=== Video Sessions with Downsampled Pictures
+
+[open,refpage='VkVideoEncodeDownsampledPicturesSessionCreateInfoNV',desc='Structure specifying the downsample factors of a video session',type='structs']
+--
+The application specifies the
+<<encode-downsampled-session-factors,downsample factors>> of a video session
+created with
+ename:VK_VIDEO_SESSION_CREATE_ALLOW_ENCODE_DOWNSAMPLED_PICTURES_BIT_NV by
+including a sname:VkVideoEncodeDownsampledPicturesSessionCreateInfoNV
+structure in the pname:pNext chain of slink:VkVideoSessionCreateInfoKHR.
+
+The sname:VkVideoEncodeDownsampledPicturesSessionCreateInfoNV structure is
+defined as:
+
+include::{generated}/api/structs/VkVideoEncodeDownsampledPicturesSessionCreateInfoNV.adoc[]
+
+  * pname:sType is a elink:VkStructureType value identifying this structure.
+  * pname:pNext is `NULL` or a pointer to a structure extending this
+    structure.
+  * pname:downsampleFactors is a bitmask of
+    elink:VkVideoEncodeDownsampleFactorFlagBitsNV values specifying the
+    downsample factors of the video session.
+
+The implementation may: use the downsample factors to prepare the state of
+its analysis, which may: be reflected in the memory requirements reported by
+flink:vkGetVideoSessionMemoryRequirementsKHR.
+The filter class, the reference source, and the color components of
+downsampled pictures are specified per video encode operation, in
+slink:VkVideoEncodeDownsampledPicturesInfoNV.
+
+include::{generated}/validity/structs/VkVideoEncodeDownsampledPicturesSessionCreateInfoNV.adoc[]
+--
+
+
+[[encode-with-downsampled-pictures]]
+=== Encoding with Downsampled Pictures
+
+[open,refpage='VkVideoEncodeDownsampledPicturesInfoNV',desc='Structure specifying downsampled pictures for a video encode operation',type='structs']
+--
+The sname:VkVideoEncodeDownsampledPicturesInfoNV structure is defined as:
+
+include::{generated}/api/structs/VkVideoEncodeDownsampledPicturesInfoNV.adoc[]
+
+  * pname:sType is a elink:VkStructureType value identifying this structure.
+  * pname:pNext is `NULL` or a pointer to a structure extending this
+    structure.
+  * pname:downsampleFactors is a bitmask of
+    elink:VkVideoEncodeDownsampleFactorFlagBitsNV values specifying the
+    <<encode-downsample-factor,downsample factors>> of the downsampled
+    encode input pictures, which are the downsample factors of the video
+    session.
+  * pname:downsampledInputPictureCount is the number of elements in
+    pname:pDownsampledInputPictures, which equals the number of bits set in
+    pname:downsampleFactors.
+  * pname:pDownsampledInputPictures is a pointer to an array of
+    pname:downsampledInputPictureCount slink:VkVideoPictureResourceInfoKHR
+    structures specifying the <<encode-downsampled-input-picture,downsampled
+    encode input pictures>>, one for each bit set in
+    pname:downsampleFactors, in increasing order of downsample factor: the
+    element with index `0` specifies the downsampled encode input picture
+    with the smallest downsample factor.
+  * pname:filterClass is a elink:VkVideoEncodeDownsamplingFilterClassNV
+    value specifying the <<encode-downsampling-filter-class,class of the
+    filter>> used to produce the downsampled encode input pictures.
+  * pname:referenceSource is a
+    elink:VkVideoEncodeDownsampledReferenceSourceFlagBitsNV value specifying
+    the <<encode-downsampled-reference-source,source>> of the downsampled
+    reference pictures used and stored by the video encode operation, or
+    ename:VK_VIDEO_ENCODE_DOWNSAMPLED_REFERENCE_SOURCE_NONE_NV if it uses
+    none.
+  * pname:components is a bitmask of
+    elink:VkVideoEncodeDownsampledPictureComponentFlagBitsNV specifying the
+    <<encode-downsampled-picture-components,color components>> of the
+    downsampled encode input pictures produced by the application for the
+    video encode operation that represent their full-resolution pictures.
+
+A video encode operation specifies either a downsampled encode input picture
+for every downsample factor of the video session, by including this
+structure in the pname:pNext chain of slink:VkVideoEncodeInfoKHR, or none,
+by not including it.
+Whether a video encode operation includes this structure, and if it does,
+the values of its pname:referenceSource, pname:components, and
+pname:filterClass members, form the
+<<encode-downsampled-picture-mode,downsampled picture mode>> of the video
+encode operation, which every reference picture it uses has to share.
+
+If the pname:pNext chain of slink:VkVideoEncodeInfoKHR includes a
+sname:VkVideoEncodeDownsampledPicturesInfoNV structure, the video encode
+operation may: use downsampled pictures, as described in
+<<encode-downsampled-picture-access>>.
+
+.Valid Usage
+****
+  * [[VUID-VkVideoEncodeDownsampledPicturesInfoNV-downsampleFactors-12644]]
+    pname:downsampleFactors must: not be `0`
+  * [[VUID-VkVideoEncodeDownsampledPicturesInfoNV-downsampledInputPictureCount-12645]]
+    pname:downsampledInputPictureCount must: equal the number of bits set in
+    pname:downsampleFactors
+****
+
+include::{generated}/validity/structs/VkVideoEncodeDownsampledPicturesInfoNV.adoc[]
+--
+
+[NOTE]
+====
+A typical application that follows the recommendation reported in
+slink:VkVideoEncodeQualityLevelDownsampledPicturesPropertiesNV::pname:prefersDownsampledPictures
+does the following:
+
+  * Enable the <<features-videoEncodeDownsampledPictures,
+    pname:videoEncodeDownsampledPictures>> feature, and create the video
+    session with
+    ename:VK_VIDEO_SESSION_CREATE_ALLOW_ENCODE_DOWNSAMPLED_PICTURES_BIT_NV,
+    if the video profile supports downsampled pictures, the coded extents
+    the application intends to encode are not smaller than
+    slink:VkVideoEncodeDownsampledPicturesCapabilitiesNV::pname:minEncodeInputCodedExtent,
+    and any video encode quality level the application intends to use
+    prefers them.
+    Include a slink:VkVideoEncodeDownsampledPicturesSessionCreateInfoNV
+    structure whose pname:downsampleFactors is the union of the
+    slink:VkVideoEncodeQualityLevelDownsampledPicturesPropertiesNV::pname:usedDownsampleFactors
+    of those video encode quality levels.
+  * Create the images used for downsampled pictures with a
+    slink:VkVideoEncodeDownsampledPictureImageCreateInfoNV structure
+    specifying the downsample factors the image holds, the video profile of
+    the video session, ename:VK_IMAGE_USAGE_VIDEO_ENCODE_SRC_BIT_KHR usage
+    in addition to the usage needed to produce them, and, for each
+    downsample factor, an extent of at least the downsampled coded extent
+    with that factor corresponding to
+    slink:VkVideoSessionCreateInfoKHR::pname:maxCodedExtent rounded up, in
+    each dimension, to an integer multiple of both
+    slink:VkVideoCapabilitiesKHR::pname:pictureAccessGranularity and
+    slink:VkVideoEncodeDownsampledPicturesCapabilitiesNV::pname:downsampledPictureGranularity.
+    Produce only the color components reported in
+    slink:VkVideoEncodeDownsampledPicturesCapabilitiesNV::pname:requiredComponents,
+    or complete pictures, and specify them in
+    slink:VkVideoEncodeDownsampledPicturesInfoNV::pname:components.
+  * Produce the downsampled encode input pictures for every downsample
+    factor of the video session for each video encode operation that
+    specifies them, using a single downsampling filter class for the
+    lifetime of the video session, and specify them in
+    slink:VkVideoEncodeDownsampledPicturesInfoNV, with
+    slink:VkVideoEncodeDownsampledPicturesInfoNV::pname:referenceSource set
+    to the
+    slink:VkVideoEncodeQualityLevelDownsampledPicturesPropertiesNV::pname:preferredReferenceSource
+    of the video encode quality level in use.
+    Keep the same choice, specifying the pictures or not and the same
+    pname:referenceSource, until the next video encode operation that uses
+    no reference pictures, as described in
+    <<encode-downsampled-picture-mode>>.
+  * If pname:preferredReferenceSource is
+    ename:VK_VIDEO_ENCODE_DOWNSAMPLED_REFERENCE_SOURCE_IMPLEMENTATION_BIT_NV
+    for any video encode quality level the application intends to use,
+    create the images used for DPB pictures with a
+    slink:VkVideoEncodeDownsampledPictureImageCreateInfoNV structure
+    specifying the downsample factors of the video session, and with a
+    single mip level.
+    The implementation keeps the downsampled reference pictures of each DPB
+    picture in its <<encode-downsampled-reference-storage,downsampled
+    reference storage>>, which the barriers and image layout transitions of
+    the DPB picture cover, so the application manages no downsampled
+    pictures per DPB slot and can: rewrite each downsampled encode input
+    picture once the video encode operation that reads it completes.
+  * Fill the texels outside the image subregion of each encode input picture
+    and downsampled picture it produces, up to its
+    <<encode-picture-chroma-aligned-extent,chroma-aligned extent>>, by
+    <<encode-picture-edge-replication,edge replication>>.
+    Continue filling up to the applicable granularity where the
+    implementation uses the values in the image subresource: for the encode
+    input picture if
+    slink:VkVideoEncodeDownsampledPicturesCapabilitiesNV::pname:flags
+    includes
+    ename:VK_VIDEO_ENCODE_DOWNSAMPLED_PICTURES_CAPABILITY_ENCODE_INPUT_MARGIN_READ_BIT_NV,
+    and for downsampled pictures if it includes
+    ename:VK_VIDEO_ENCODE_DOWNSAMPLED_PICTURES_CAPABILITY_DOWNSAMPLED_MARGIN_READ_BIT_NV.
+    Producing downsampled pictures with a compute shader, the same dispatch
+    can: write these texels.
+    The implementation produces the margin of the downsampled reference
+    pictures it stores itself.
+====
+endif::VK_NV_video_encode_downsampled_pictures[]

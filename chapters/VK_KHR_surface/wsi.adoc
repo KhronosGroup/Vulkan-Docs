@@ -5698,13 +5698,20 @@ Some implementations may: use the device's graphics queue or dedicated
 presentation hardware to perform presentation.
 ====
 
+[[swapchain-wsi-acquisition]]
 The presentable images of a swapchain are owned by the presentation engine.
 An application can: acquire use of a presentable image from the presentation
 engine.
-Use of a presentable image must: occur only after the image is returned by
-flink:vkAcquireNextImageKHR, and before it is released by
-flink:vkQueuePresentKHR.
+A presentable image is _acquired_ from its swapchain when it is returned by
+flink:vkAcquireNextImageKHR
+ifdef::VK_BASE_VERSION_1_1,VK_KHR_device_group[]
+or flink:vkAcquireNextImage2KHR,
+endif::VK_BASE_VERSION_1_1,VK_KHR_device_group[]
+and remains acquired until it is released as described below.
+Use of a presentable image must: occur only while it is acquired.
 This includes transitioning the image layout and rendering commands.
+For uses recorded in command buffers, this requirement applies when the
+command buffers are submitted, not when they are recorded.
 
 An application can: acquire use of a presentable image with
 flink:vkAcquireNextImageKHR.
@@ -5715,10 +5722,13 @@ The application can: then transition the image's layout, queue rendering
 commands to it, etc.
 Finally, the application presents the image with flink:vkQueuePresentKHR,
 which releases the acquisition of the image.
+ifdef::VK_KHR_shared_presentable_image[]
+Presenting a shared presentable image does not release the acquisition.
+endif::VK_KHR_shared_presentable_image[]
 ifdef::VK_KHR_swapchain_maintenance1,VK_EXT_swapchain_maintenance1[]
-The application can: also release the acquisition of the image through
-flink:vkReleaseSwapchainImagesKHR, if the image is not in use by the device,
-and skip the present operation.
+The application can: also release the <<swapchain-wsi-acquisition,
+acquisition>> of the image through flink:vkReleaseSwapchainImagesKHR, if the
+image is not in use by the device, and skip the present operation.
 endif::VK_KHR_swapchain_maintenance1,VK_EXT_swapchain_maintenance1[]
 
 The presentation engine controls the order in which presentable images are
@@ -6990,6 +7000,8 @@ flink:vkBindImageMemory2 with slink:VkBindImageMemorySwapchainInfoKHR.
 These images can: be used anywhere swapchain images are used, and are useful
 in logical devices with multiple physical devices to create peer memory
 bindings of swapchain memory.
+They are subject to the same <<swapchain-wsi-acquisition, acquisition>>
+requirements as the presentable image whose memory they are bound to.
 These images and bindings have no effect on what memory is presented.
 Unlike images retrieved from fname:vkGetSwapchainImagesKHR, these images
 must: be destroyed with flink:vkDestroyImage.
@@ -7555,14 +7567,17 @@ considered to be enqueued and thus any <<synchronization-semaphores-waiting,
 semaphore wait operation>> specified in slink:VkPresentInfoKHR will execute
 when the corresponding queue operation is complete.
 
-fname:vkQueuePresentKHR releases the acquisition of the images referenced by
-pname:pImageIndices.
+fname:vkQueuePresentKHR releases the <<swapchain-wsi-acquisition,
+acquisition>> of the images referenced by pname:pImageIndices.
+ifdef::VK_KHR_shared_presentable_image[]
+Presenting a shared presentable image does not release the acquisition.
+endif::VK_KHR_shared_presentable_image[]
 The queue family corresponding to the queue fname:vkQueuePresentKHR is
 executed on must: have ownership of the presented images as defined in
 <<resources-sharing,Resource Sharing>>.
-fname:vkQueuePresentKHR does not alter the queue family ownership, but the
-presented images must: not be used again before they have been reacquired
-using fname:vkAcquireNextImageKHR.
+fname:vkQueuePresentKHR does not alter the queue family ownership, but
+presented images whose acquisition has been released must: not be used again
+before they have been reacquired using fname:vkAcquireNextImageKHR.
 
 [NOTE]
 ====
@@ -8762,6 +8777,7 @@ endif::VK_EXT_swapchain_maintenance1[]
     slink:VkReleaseSwapchainImagesInfoKHR structure containing parameters of
     the release.
 
+Releasing an image releases its <<swapchain-wsi-acquisition,acquisition>>.
 Only images that are not in use by the device can: be released.
 
 Releasing images is a read-only operation that will not affect the content

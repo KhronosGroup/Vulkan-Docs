@@ -1,0 +1,730 @@
+// Copyright 2026 The Khronos Group Inc.
+//
+// SPDX-License-Identifier: CC-BY-4.0
+
+= VK_NV_video_encode_downsampled_pictures
+:toc: left
+:docs: https://docs.vulkan.org/spec/latest/
+:refpages: https://docs.vulkan.org/refpages/latest/refpages/source/
+:sectnums:
+
+This document outlines a proposal that lets applications provide downsampled versions of the encode input picture to video encode operations, at one or more downsample factors: 2x2, 4x4, 8x8, or 16x16.
+Implementations whose encoder tuning profiles include analysis stages that work on reduced-resolution pictures can use these pictures instead of producing their own, and they report per video profile and per video encode quality level whether they benefit from them and which downsample factors they use.
+The implementation keeps the downsampled versions of the reference pictures itself, with the DPB pictures, in storage that DPB images created for this purpose provide.
+However the implementation performs the analysis, the application records one video encode operation per encoded picture.
+
+
+== Problem Statement
+
+Many video encoder implementations analyze each picture before encoding it.
+The results of the analysis guide rate control, motion search, adaptive quantization, and other encoding decisions.
+Encoder pipelines often process each picture in several stages or passes, and some encoder tuning profiles include analysis stages that work on reduced-resolution pictures, because these stages need the content and motion of the picture rather than every texel.
+Different stages work at different scales: one stage can read a picture with half the width and height, another one with a quarter of them, and a pyramidal motion search several of them.
+
+Such an analysis stage needs downsampled versions of the encode input picture and of the reference pictures the video encode operation uses.
+The video encode APIs provide no way to give these pictures to the implementation, so an implementation whose analysis works on reduced-resolution pictures has to produce them itself:
+
+  * Downsampling inside the video encode operation adds latency and work to the encode queue, and reads every full-resolution texel of the encode input picture one more time.
+    Some implementations cannot downsample on the encode queue at all, and then run their analysis at full resolution.
+  * The application usually produces the encode input picture on a graphics or compute queue, for example by rendering, compositing, or color conversion, and already touches every texel of it.
+    Writing downsampled copies in the same pass costs little.
+
+This results in the following problems:
+
+  * Applications cannot hand over downsampled encode input pictures that they can produce cheaply, at the scales the implementation's analysis uses.
+  * Applications cannot tell whether supplying downsampled pictures helps, and at which scales.
+    The benefit depends on the video profile, including its tuning mode, and on the video encode quality level, and producing pictures that are not used is wasted work.
+  * Implementations cannot tell how the pictures were produced, which affects how the results of the analysis are interpreted.
+
+The following related problems are not addressed by this proposal:
+
+  * Exposing the results of the analysis, including the downsampled reference pictures the implementation keeps, to the application.
+  * General-purpose scaling or other video processing operations.
+
+
+== Solution Space
+
+A solution has to satisfy these constraints:
+
+  * Supplying downsampled pictures is never required, and supplying or omitting them never activates, deactivates, or invalidates a DPB slot and never changes rate control state, so applications can start or stop supplying them at a closed group of pictures, an encode without reference pictures.
+  * The full-resolution encode input picture remains mandatory and remains the only source of the encoded picture data.
+    Whether the video encode operation produces a compliant bitstream can never depend on downsampled pictures.
+  * No new image usage flags, image layouts, pipeline stages, or access flags.
+    Downsampled pictures the application writes are read-only inputs, just like the encode input picture, so the existing encode input picture usage and layout describe them exactly.
+    Downsampled reference pictures are kept with the DPB pictures they belong to, so the existing encode DPB usage and layout of those pictures cover them.
+  * Every video coding scope that can be expressed without this extension can still be expressed with it.
+  * The structure layouts are suitable for a multi-vendor successor without change.
+
+The following alternatives were considered:
+
+  . *Implementation-internal downsampling.*
+    Implementations can keep doing this when the application supplies nothing, but it is the cost this proposal removes.
+  . *Building on a video precoding extension.*
+    An extension that exposes content analysis as separate precoding operations needs its own pipeline stage, queue requirements, and configuration rules.
+    None of that is needed to hand pictures to the video encode operation, and depending on it would prevent shipping this functionality on its own.
+    This proposal extends xref:{refpages}VkVideoEncodeInfoKHR.html[VkVideoEncodeInfoKHR] directly, so a future precoding extension can accept the same structure by adding itself as another parent structure.
+  . *Application-written downsampled reference pictures associated with DPB slots*, with a structure chained on xref:{refpages}VkVideoReferenceSlotInfoKHR.html[VkVideoReferenceSlotInfoKHR].
+    This makes the application keep a downsampled picture alive for every active DPB slot and track the association with DPB slot states, for every downsample factor, and it adds association and lifetime rules to the specification and to validation.
+    The implementation can produce the same pictures itself, from its own analysis or by copying the downsampled encode input pictures it already receives, and keep them with the DPB pictures.
+  . *A single downsample factor per video session.*
+    This cannot serve an encoder whose analysis stages work at several scales.
+  . *A downsample factor per video encode operation, chosen freely.*
+    The implementation prepares its analysis for the scales it receives; letting each operation choose a different subset makes that preparation, and the downsampled reference pictures of each DPB picture, depend on the history of the video stream.
+  . *A per-encode structure with a set of downsample factors fixed at video session creation, and downsampled reference pictures kept by the implementation in storage of the DPB images.*
+    This is the chosen solution.
+
+
+== Proposal
+
+=== Terminology
+
+This proposal introduces the following terms:
+
+  * A _downsample factor_ _k_ is `2`, `4`, `8`, or `16`, the ratio by which both the horizontal and vertical resolution are reduced.
+  * The _downsampled coded extent_ with factor _k_ corresponding to a coded extent of width _w_ and height _h_ is the extent with width ⌈_w_ / _k_⌉ and height ⌈_h_ / _k_⌉.
+  * A _downsampled picture_ represents the picture data of a video picture resource, its _full-resolution picture_, at a downsample factor.
+    Each color component is downsampled separately, preserving the chroma subsampling.
+    The downsampled pictures the application specifies are video picture resources whose format is the `pictureFormat` of the video session, or the format of one of its planes.
+  * The _downsample factors of a video session_ are the non-empty set of factors declared when the video session is created.
+  * The _downsampled encode input pictures_ of a video encode operation are downsampled pictures of its xref:{docs}chapters/videocoding.html#encode-input-picture[encode input picture], one for each downsample factor of the video session.
+    They do not replace the encode input picture, which is always required.
+  * The _downsampled reference pictures_ of a reference picture are downsampled pictures, one for each downsample factor of the video session, that the implementation keeps in the _downsampled reference storage_ of the image subresource of the reference picture.
+    Downsampled reference storage is implementation-managed storage that each image subresource of a DPB image created with `VkVideoEncodeDownsampledPictureImageCreateInfoNV` provides; it is not an image subresource and has no application-visible format, layout, or memory location.
+
+Downsampled pictures are not encode input pictures, reconstructed pictures, or reference pictures, and they are not part of the list of active reference pictures or of the set of bound reference picture resources.
+In particular, `VkVideoCapabilitiesKHR::minCodedExtent` and `VkVideoSessionCreateInfoKHR::maxCodedExtent` do not limit the coded extent of a downsampled picture.
+Video coding operations never write downsampled pictures other than the downsampled reference pictures they store, and never use downsampled pictures for sample prediction or picture reconstruction of the encoded picture.
+
+
+=== Features
+
+[source,c]
+----
+typedef struct VkPhysicalDeviceVideoEncodeDownsampledPicturesFeaturesNV {
+    VkStructureType    sType;
+    void*              pNext;
+    VkBool32           videoEncodeDownsampledPictures;
+} VkPhysicalDeviceVideoEncodeDownsampledPicturesFeaturesNV;
+----
+
+`videoEncodeDownsampledPictures` indicates that the implementation supports downsampled pictures.
+Support for individual video profiles is reported through the video profile capabilities described below.
+
+
+=== Video Profile Capabilities
+
+The downsampled picture capabilities of a video encode profile are returned by including the following structure in the `pNext` chain of xref:{refpages}VkVideoCapabilitiesKHR.html[VkVideoCapabilitiesKHR]:
+
+[source,c]
+----
+typedef struct VkVideoEncodeDownsampledPicturesCapabilitiesNV {
+    VkStructureType                                      sType;
+    void*                                                pNext;
+    VkVideoEncodeDownsampledPicturesCapabilityFlagsNV    flags;
+    VkVideoEncodeDownsampledReferenceSourceFlagsNV       supportedReferenceSources;
+    VkExtent2D                                           minEncodeInputCodedExtent;
+    VkVideoEncodeDownsampleFactorFlagsNV                 supportedDownsampleFactors;
+    VkVideoEncodeDownsampledPictureComponentFlagsNV      requiredComponents;
+    VkExtent2D                                           downsampledPictureGranularity;
+} VkVideoEncodeDownsampledPicturesCapabilitiesNV;
+
+typedef enum VkVideoEncodeDownsampledPicturesCapabilityFlagBitsNV {
+    VK_VIDEO_ENCODE_DOWNSAMPLED_PICTURES_CAPABILITY_DOWNSAMPLED_INPUT_BIT_NV = 0x00000001,
+    VK_VIDEO_ENCODE_DOWNSAMPLED_PICTURES_CAPABILITY_IMPLEMENTATION_DOWNSAMPLING_BIT_NV = 0x00000002,
+    VK_VIDEO_ENCODE_DOWNSAMPLED_PICTURES_CAPABILITY_ENCODE_INPUT_MARGIN_READ_BIT_NV = 0x00000004,
+    VK_VIDEO_ENCODE_DOWNSAMPLED_PICTURES_CAPABILITY_DOWNSAMPLED_MARGIN_READ_BIT_NV = 0x00000008,
+} VkVideoEncodeDownsampledPicturesCapabilityFlagBitsNV;
+
+typedef enum VkVideoEncodeDownsampleFactorFlagBitsNV {
+    VK_VIDEO_ENCODE_DOWNSAMPLE_FACTOR_2X2_BIT_NV = 0x00000001,
+    VK_VIDEO_ENCODE_DOWNSAMPLE_FACTOR_4X4_BIT_NV = 0x00000002,
+    VK_VIDEO_ENCODE_DOWNSAMPLE_FACTOR_8X8_BIT_NV = 0x00000004,
+    VK_VIDEO_ENCODE_DOWNSAMPLE_FACTOR_16X16_BIT_NV = 0x00000008,
+} VkVideoEncodeDownsampleFactorFlagBitsNV;
+
+typedef enum VkVideoEncodeDownsampledPictureComponentFlagBitsNV {
+    VK_VIDEO_ENCODE_DOWNSAMPLED_PICTURE_COMPONENT_LUMA_BIT_NV = 0x00000001,
+    VK_VIDEO_ENCODE_DOWNSAMPLED_PICTURE_COMPONENT_CHROMA_BIT_NV = 0x00000002,
+} VkVideoEncodeDownsampledPictureComponentFlagBitsNV;
+
+typedef enum VkVideoEncodeDownsampledReferenceSourceFlagBitsNV {
+    VK_VIDEO_ENCODE_DOWNSAMPLED_REFERENCE_SOURCE_NONE_NV = 0,
+    VK_VIDEO_ENCODE_DOWNSAMPLED_REFERENCE_SOURCE_IMPLEMENTATION_BIT_NV = 0x00000004,
+} VkVideoEncodeDownsampledReferenceSourceFlagBitsNV;
+----
+
+  * `VK_VIDEO_ENCODE_DOWNSAMPLED_PICTURES_CAPABILITY_DOWNSAMPLED_INPUT_BIT_NV` in `flags` indicates that downsampled pictures can be specified to video encode operations using the video profile, and that the implementation can use the downsampled encode input pictures.
+  * `VK_VIDEO_ENCODE_DOWNSAMPLED_PICTURES_CAPABILITY_IMPLEMENTATION_DOWNSAMPLING_BIT_NV` in `flags` indicates that the implementation performs its reduced-resolution analysis also without downsampled pictures, deriving them itself, so applications need no separate images for downsampled pictures to obtain the analysis.
+    Specifying downsampled pictures can still save the implementation work, as the quality level recommendation indicates.
+  * `supportedReferenceSources` is `VK_VIDEO_ENCODE_DOWNSAMPLED_REFERENCE_SOURCE_IMPLEMENTATION_BIT_NV` if the implementation can keep downsampled reference pictures in the DPB images of the video profile, and `0` otherwise, for example on devices whose DPB images cannot hold the storage.
+  * `minEncodeInputCodedExtent` is the smallest coded extent of the encode input picture for which the implementation may use downsampled pictures.
+    Below it, the implementation never accesses them.
+  * `supportedDownsampleFactors` indicates the supported downsample factors; it always includes `VK_VIDEO_ENCODE_DOWNSAMPLE_FACTOR_2X2_BIT_NV` when downsampled pictures are supported, and the other factors are optional.
+  * `requiredComponents` indicates the color components of downsampled pictures that the analysis uses: luma, chroma, or both.
+    Applications need to produce only those.
+  * `downsampledPictureGranularity` is the granularity, in texels of each downsampled picture, up to which the analysis may read texels beyond the coded extent of a downsampled picture, so that applications can fill that area.
+  * `VK_VIDEO_ENCODE_DOWNSAMPLED_PICTURES_CAPABILITY_ENCODE_INPUT_MARGIN_READ_BIT_NV` and `VK_VIDEO_ENCODE_DOWNSAMPLED_PICTURES_CAPABILITY_DOWNSAMPLED_MARGIN_READ_BIT_NV` in `flags` indicate that the implementation reads the texels past the coded extent of the encode input picture (up to `VkVideoEncodeCapabilitiesKHR::encodeInputPictureGranularity`) or of the downsampled encode input pictures (up to `downsampledPictureGranularity`) as they are in the image.
+    Applications then fill them by edge replication.
+    Without the corresponding flag, the implementation replicates the edge itself beyond the chroma-aligned extent.
+    The implementation produces the margin of the downsampled reference pictures it keeps itself.
+
+If `flags` does not include `VK_VIDEO_ENCODE_DOWNSAMPLED_PICTURES_CAPABILITY_DOWNSAMPLED_INPUT_BIT_NV`, then its only other possible bit is `VK_VIDEO_ENCODE_DOWNSAMPLED_PICTURES_CAPABILITY_ENCODE_INPUT_MARGIN_READ_BIT_NV`, `supportedReferenceSources`, `supportedDownsampleFactors` and `requiredComponents` are `0`, `minEncodeInputCodedExtent` is equal to `VkVideoCapabilitiesKHR::maxCodedExtent`, and `downsampledPictureGranularity` is {1,1}.
+In all cases, `minEncodeInputCodedExtent` is between `VkVideoCapabilitiesKHR::minCodedExtent` and `VkVideoCapabilitiesKHR::maxCodedExtent`.
+
+The video profile includes `VkVideoEncodeUsageInfoKHR::tuningMode`, so support can differ between video profiles that differ only in their tuning mode.
+
+
+=== Video Encode Quality Level Recommendations
+
+The recommendation for a quality level is returned by including the following structure in the `pNext` chain of xref:{refpages}VkVideoEncodeQualityLevelPropertiesKHR.html[VkVideoEncodeQualityLevelPropertiesKHR]:
+
+[source,c]
+----
+typedef struct VkVideoEncodeQualityLevelDownsampledPicturesPropertiesNV {
+    VkStructureType                                      sType;
+    void*                                                pNext;
+    VkBool32                                             prefersDownsampledPictures;
+    VkVideoEncodeDownsampledReferenceSourceFlagBitsNV    preferredReferenceSource;
+    VkVideoEncodeDownsampleFactorFlagsNV                 usedDownsampleFactors;
+} VkVideoEncodeQualityLevelDownsampledPicturesPropertiesNV;
+----
+
+  * `prefersDownsampledPictures` indicates whether the implementation recommends specifying downsampled pictures when using the quality level.
+  * `preferredReferenceSource` is the reference source the implementation recommends, `VK_VIDEO_ENCODE_DOWNSAMPLED_REFERENCE_SOURCE_IMPLEMENTATION_BIT_NV` or `VK_VIDEO_ENCODE_DOWNSAMPLED_REFERENCE_SOURCE_NONE_NV`.
+  * `usedDownsampleFactors` are the downsample factors whose pictures the analysis at the quality level uses, a subset of `supportedDownsampleFactors`; it is not `0` when `prefersDownsampledPictures` is `VK_TRUE`.
+
+Together, the capabilities and the recommendation give applications a three-level answer:
+
+[options="header"]
+|===
+| Level | Condition | Meaning
+| Not usable | The feature is not enabled, or `flags` does not include `VK_VIDEO_ENCODE_DOWNSAMPLED_PICTURES_CAPABILITY_DOWNSAMPLED_INPUT_BIT_NV` for the video profile | Downsampled pictures cannot be specified.
+| Usable, not preferred | Usable, and `prefersDownsampledPictures` is `VK_FALSE` for the quality level | Downsampled pictures are accepted, but the implementation does not expect them to improve encoding at the quality level.
+| Preferred | Usable, and `prefersDownsampledPictures` is `VK_TRUE` for the quality level | The implementation recommends specifying downsampled pictures at the factors in `usedDownsampleFactors`, with the reported reference source.
+|===
+
+
+=== Video Session Creation
+
+A video session that accepts downsampled pictures is created with `VK_VIDEO_SESSION_CREATE_ALLOW_ENCODE_DOWNSAMPLED_PICTURES_BIT_NV` and declares its downsample factors:
+
+[source,c]
+----
+typedef struct VkVideoEncodeDownsampledPicturesSessionCreateInfoNV {
+    VkStructureType                         sType;
+    const void*                             pNext;
+    VkVideoEncodeDownsampleFactorFlagsNV    downsampleFactors;
+} VkVideoEncodeDownsampledPicturesSessionCreateInfoNV;
+----
+
+The structure is required with the flag, and the flag with the structure.
+`downsampleFactors` is any non-empty subset of `supportedDownsampleFactors`, for example `VK_VIDEO_ENCODE_DOWNSAMPLE_FACTOR_4X4_BIT_NV | VK_VIDEO_ENCODE_DOWNSAMPLE_FACTOR_8X8_BIT_NV` without 2x2.
+An application typically uses the union of the `usedDownsampleFactors` of the quality levels it intends to use, as the quality level can change during the video session while the downsample factors cannot.
+The implementation can prepare the state of its analysis for these factors, which can be reflected in the memory requirements of the video session.
+Nothing else is declared at video session creation: the filter class, the reference source, and the color components are specified per video encode operation.
+
+
+=== Specifying Downsampled Pictures
+
+[source,c]
+----
+typedef struct VkVideoEncodeDownsampledPicturesInfoNV {
+    VkStructureType                                      sType;
+    const void*                                          pNext;
+    VkVideoEncodeDownsampleFactorFlagsNV                 downsampleFactors;
+    uint32_t                                             downsampledInputPictureCount;
+    const VkVideoPictureResourceInfoKHR*                 pDownsampledInputPictures;
+    VkVideoEncodeDownsamplingFilterClassNV               filterClass;
+    VkVideoEncodeDownsampledReferenceSourceFlagBitsNV    referenceSource;
+    VkVideoEncodeDownsampledPictureComponentFlagsNV      components;
+} VkVideoEncodeDownsampledPicturesInfoNV;
+
+typedef enum VkVideoEncodeDownsamplingFilterClassNV {
+    VK_VIDEO_ENCODE_DOWNSAMPLING_FILTER_CLASS_LOW_PASS_NV = 0,
+    VK_VIDEO_ENCODE_DOWNSAMPLING_FILTER_CLASS_POINT_SAMPLED_NV = 1,
+} VkVideoEncodeDownsamplingFilterClassNV;
+----
+
+The structure is included in the `pNext` chain of xref:{refpages}VkVideoEncodeInfoKHR.html[VkVideoEncodeInfoKHR]:
+
+  * `downsampleFactors` equals the downsample factors of the video session: a video encode operation specifies a downsampled encode input picture for every factor, or leaves the structure out and specifies none.
+  * `downsampledInputPictureCount` is the number of elements of `pDownsampledInputPictures`, which equals the number of bits set in `downsampleFactors`; an explicit count lets tools generated from the registry, such as deep copies in layers and capture and replay, handle the array.
+  * `pDownsampledInputPictures` is an array of one picture resource per set bit, in increasing order of factor, the element with index 0 having the smallest factor; each has the downsampled coded extent with its factor corresponding to `srcPictureResource.codedExtent`.
+  * `filterClass` declares the class of the filter used to produce the pictures: a low-pass filter, such as a box average or bilinear, bicubic, or Lanczos filtering at any precision, or point sampling.
+    A wrong declaration only affects the effectiveness of the encoding decisions.
+  * `referenceSource` is `VK_VIDEO_ENCODE_DOWNSAMPLED_REFERENCE_SOURCE_IMPLEMENTATION_BIT_NV` to use and store downsampled reference pictures, or `VK_VIDEO_ENCODE_DOWNSAMPLED_REFERENCE_SOURCE_NONE_NV`.
+  * `components` are the color components the application produced; it includes `requiredComponents`, and the operation only reads components that are in both.
+
+Each downsampled encode input picture is its own image subresource, distinct from the encode input picture, the reconstructed picture, the reference pictures, and the downsampled encode input pictures of the other factors.
+Mip levels of one image are distinct image subresources, so the pictures of several factors can be mip levels `1` to `4` of the encode input image, each specified with its own image view.
+
+When the operation declares a single color component, a downsampled encode input picture can hold only the plane of that component: a view of that plane of an image in `pictureFormat`, or an image of the plane's compatible format created with `VkVideoEncodeDownsampledPictureImageCreateInfoNV`, for example `VK_FORMAT_R8_UNORM` luma or, for a two-plane format, `VK_FORMAT_R8G8_UNORM` chroma.
+
+
+=== Images
+
+[source,c]
+----
+typedef struct VkVideoEncodeDownsampledPictureImageCreateInfoNV {
+    VkStructureType                         sType;
+    const void*                             pNext;
+    VkVideoEncodeDownsampleFactorFlagsNV    downsampleFactors;
+} VkVideoEncodeDownsampledPictureImageCreateInfoNV;
+----
+
+The structure extends xref:{refpages}VkImageCreateInfo.html[VkImageCreateInfo] and xref:{refpages}VkPhysicalDeviceImageFormatInfo2.html[VkPhysicalDeviceImageFormatInfo2]:
+
+  * An image with `VK_IMAGE_USAGE_VIDEO_ENCODE_SRC_BIT_KHR` usage can hold downsampled encode input pictures with the factors in `downsampleFactors`.
+    The implementation can lay the image out for the accesses of its analysis, including its row pitch and padding.
+  * An image with `VK_IMAGE_USAGE_VIDEO_ENCODE_DPB_BIT_KHR` usage gets downsampled reference storage for the factors in `downsampleFactors` in each image subresource, so that the implementation can plan the storage when the image is created.
+    Its factors include those of the video sessions that store downsampled reference pictures in it.
+    Such an image has a single mip level, and its memory requirements include the storage.
+
+The extent of a downsampled encode input picture's image subresource is at least its downsampled coded extent; the analysis can read past it up to the coded extent rounded up to `downsampledPictureGranularity` and `VkVideoCapabilitiesKHR::pictureAccessGranularity`, and texels outside the image subresource read as undefined values.
+
+
+=== Downsampled Reference Storage
+
+With `VK_VIDEO_ENCODE_DOWNSAMPLED_REFERENCE_SOURCE_IMPLEMENTATION_BIT_NV`:
+
+  * When a video encode operation that specifies downsampled pictures requests reference picture setup, it can write, for each downsample factor of the video session, the downsampled reference picture of its reconstructed picture to the downsampled reference storage of `pSetupReferenceSlot->pPictureResource`.
+    The implementation derives it from its analysis, for example a reduced-resolution reconstruction, or copies the downsampled encode input picture with the same factor; after the operation completes, it does not depend on the downsampled encode input pictures, which the application can reuse.
+  * Later video encode operations read the downsampled reference pictures from the downsampled reference storage of the image subresources of their reference pictures.
+  * The storage contents are undefined unless the most recent video encode operation that used the image subresource as its reconstructed picture wrote them; a DPB slot activated by a video encode operation without downsampled pictures, or with `VK_VIDEO_ENCODE_DOWNSAMPLED_REFERENCE_SOURCE_NONE_NV`, therefore holds none, which only affects the encoding decisions of later operations.
+  * The accesses are part of the write access to the reconstructed picture and of the read accesses to the reference pictures, so the application's existing barriers, layout transitions, and queue family ownership transfers of the DPB images cover them.
+
+The application associates nothing with DPB slots and specifies nothing in `VkVideoReferenceSlotInfoKHR`.
+The DPB images of video encode operations that use the source are created with `VkVideoEncodeDownsampledPictureImageCreateInfoNV` whose factors include those of the operation.
+
+
+=== Access Rules
+
+If the structure is included, the video encode operation may read the downsampled encode input pictures, and, with `VK_VIDEO_ENCODE_DOWNSAMPLED_REFERENCE_SOURCE_IMPLEMENTATION_BIT_NV`, read and write downsampled reference storage as described above.
+The implementation may use any, some, or none of the specified pictures, for its own reasons; how its analysis decides is not part of the API.
+It does not access any of them if the width or height of `srcPictureResource.codedExtent` is less than that of `minEncodeInputCodedExtent`.
+Layout, synchronization, ownership, and protected memory requirements apply to every downsampled encode input picture, whether or not the implementation actually reads it, so their validation never depends on the implementation's choice.
+
+
+=== Relationship to Rate Control and DPB State
+
+Downsampled pictures and the members of `VkVideoEncodeDownsampledPicturesInfoNV` are not part of the rate control state.
+Starting or stopping to specify them, subject only to the reference picture rule below, does not require `vkCmdControlVideoCodingKHR`, does not reset the video session, and never activates, deactivates, or invalidates a DPB slot.
+Each picture reference of a DPB slot records the downsampled picture mode of the operation that reconstructed it, full resolution or downsampled with a given reference source, color components, and filter class, and every reference picture of an operation has to have the operation's mode.
+No intermediate result of the analysis is visible to the application, and queries report only on the video encode operation and the bitstream data it writes.
+
+
+=== Synchronization, Usage, and Layouts
+
+Downsampled encode input pictures use `VK_IMAGE_USAGE_VIDEO_ENCODE_SRC_BIT_KHR` and `VK_IMAGE_LAYOUT_VIDEO_ENCODE_SRC_KHR` (or `VK_IMAGE_LAYOUT_GENERAL` with unified image layouts), and are accessed with `VK_ACCESS_2_VIDEO_ENCODE_READ_BIT_KHR` in `VK_PIPELINE_STAGE_2_VIDEO_ENCODE_BIT_KHR`.
+Downsampled reference storage has no usage, layout, or synchronization of its own.
+
+
+=== Interactions with Other Extensions
+
+  * `VK_KHR_unified_image_layouts`: downsampled encode input pictures may be in `VK_IMAGE_LAYOUT_GENERAL`.
+  * `VK_KHR_video_encode_quantization_map`: quantization maps remain specified relative to the encode input picture, and the implementation may also use them in its analysis of the downsampled pictures.
+  * `VK_NV_ycbcr_image_mipmaps`: the downsampled encode input pictures can be mip levels of the encode input image; see the issues.
+
+
+== Examples
+
+The following condensed H.264 example produces the downsampled encode input pictures of every downsample factor of the video session on a compute queue, as mip levels of a pool image or as separate images.
+DPB images are created with `VkVideoEncodeDownsampledPictureImageCreateInfoNV` when the implementation prefers `VK_VIDEO_ENCODE_DOWNSAMPLED_REFERENCE_SOURCE_IMPLEMENTATION_BIT_NV`.
+Memory binding, error handling, and the codec-specific structures are omitted.
+
+=== Common Definitions
+
+[source,c]
+----
+#include <stdbool.h>
+#include <stdint.h>
+#include <string.h>
+#include <vulkan/vulkan.h>
+
+#define MAX_FACTORS 4
+#define ALIGN_UP(v, a) ((((v) + (a) - 1) / (a)) * (a))
+
+/* Downsampled coded extent with factor k: each dimension divided by k, rounded up. */
+static VkExtent2D dsExtent(VkExtent2D e, uint32_t k)
+{
+    VkExtent2D r = { (e.width + k - 1) / k, (e.height + k - 1) / k };
+    return r;
+}
+
+/* Bit n of VkVideoEncodeDownsampleFactorFlagsNV is the factor 2^(n+1). */
+static uint32_t dsFactor(uint32_t bit) { return 2u << bit; }
+
+/* The downsampled encode input pictures of one encode: one picture resource per factor. */
+typedef struct DsPics {
+    VkImage                        image;                     /* or one image per factor          */
+    VkImageView                    encodeViews[MAX_FACTORS];  /* VIDEO_ENCODE_SRC views, one per factor */
+    VkVideoPictureResourceInfoKHR  resources[MAX_FACTORS];    /* in increasing order of factor    */
+    uint64_t                       lastEncodeValue;           /* rewritable once the encode completes */
+} DsPics;
+
+typedef struct DsSupport {
+    bool                                  preferred;   /* the quality level recommends them   */
+    VkVideoEncodeDownsampleFactorFlagsNV  factors;     /* the downsample factors of the session */
+    uint32_t                              factorCount; /* the number of bits set in factors      */
+    VkVideoEncodeDownsampledReferenceSourceFlagBitsNV source;
+    VkVideoEncodeDownsampledPicturesCapabilitiesNV    caps;
+} DsSupport;
+
+/* Application helpers, not shown. */
+extern void dsDownsample(VkCommandBuffer cmd, VkImageView srcLuma, VkImageView srcChroma,
+                         const DsPics* dst, VkVideoEncodeDownsampleFactorFlagsNV factors,
+                         VkExtent2D codedExtent);
+----
+
+=== Querying Support
+
+[source,c]
+----
+/* The profile chains VkVideoEncodeH264ProfileInfoKHR and VkVideoEncodeUsageInfoKHR (tuningMode).
+ * qualityLevels lists the quality levels the application intends to use. */
+void dsQuery(VkPhysicalDevice physicalDevice, const VkVideoProfileInfoKHR* profile,
+             const uint32_t* qualityLevels, uint32_t qualityLevelCount,
+             VkBool32 featureEnabled, DsSupport* s)
+{
+    memset(s, 0, sizeof(*s));
+    s->caps.sType = VK_STRUCTURE_TYPE_VIDEO_ENCODE_DOWNSAMPLED_PICTURES_CAPABILITIES_NV;
+    VkVideoEncodeH264CapabilitiesKHR h264Caps = {
+        .sType = VK_STRUCTURE_TYPE_VIDEO_ENCODE_H264_CAPABILITIES_KHR, .pNext = &s->caps };
+    VkVideoEncodeCapabilitiesKHR encodeCaps = {
+        .sType = VK_STRUCTURE_TYPE_VIDEO_ENCODE_CAPABILITIES_KHR, .pNext = &h264Caps };
+    VkVideoCapabilitiesKHR caps = {
+        .sType = VK_STRUCTURE_TYPE_VIDEO_CAPABILITIES_KHR, .pNext = &encodeCaps };
+    vkGetPhysicalDeviceVideoCapabilitiesKHR(physicalDevice, profile, &caps);
+    if (!featureEnabled ||
+        (s->caps.flags & VK_VIDEO_ENCODE_DOWNSAMPLED_PICTURES_CAPABILITY_DOWNSAMPLED_INPUT_BIT_NV) == 0)
+        return;                                         /* not usable */
+
+    s->source = VK_VIDEO_ENCODE_DOWNSAMPLED_REFERENCE_SOURCE_NONE_NV;
+    for (uint32_t i = 0; i < qualityLevelCount; ++i) {
+        VkVideoEncodeQualityLevelDownsampledPicturesPropertiesNV dsProps = {
+            .sType = VK_STRUCTURE_TYPE_VIDEO_ENCODE_QUALITY_LEVEL_DOWNSAMPLED_PICTURES_PROPERTIES_NV };
+        VkVideoEncodeH264QualityLevelPropertiesKHR h264Props = {
+            .sType = VK_STRUCTURE_TYPE_VIDEO_ENCODE_H264_QUALITY_LEVEL_PROPERTIES_KHR, .pNext = &dsProps };
+        VkVideoEncodeQualityLevelPropertiesKHR props = {
+            .sType = VK_STRUCTURE_TYPE_VIDEO_ENCODE_QUALITY_LEVEL_PROPERTIES_KHR, .pNext = &h264Props };
+        VkPhysicalDeviceVideoEncodeQualityLevelInfoKHR qualityLevelInfo = {
+            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VIDEO_ENCODE_QUALITY_LEVEL_INFO_KHR,
+            .pVideoProfile = profile, .qualityLevel = qualityLevels[i] };
+        vkGetPhysicalDeviceVideoEncodeQualityLevelPropertiesKHR(physicalDevice, &qualityLevelInfo, &props);
+        if (dsProps.prefersDownsampledPictures) {
+            s->preferred = true;
+            s->factors  |= dsProps.usedDownsampleFactors;   /* the union over the quality levels */
+            s->source   |= dsProps.preferredReferenceSource;  /* IMPLEMENTATION if any level prefers it;
+                                                             * a level preferring NONE then gets it too */
+        }
+    }
+    s->factorCount = (uint32_t)__builtin_popcount(s->factors);
+}
+----
+
+=== Creating the Video Session and the Images
+
+[source,c]
+----
+VkResult dsCreateSession(VkDevice device, const VkVideoSessionCreateInfoKHR* baseInfo,
+                         const DsSupport* s, VkVideoSessionKHR* session)
+{
+    VkVideoSessionCreateInfoKHR createInfo = *baseInfo;
+    const VkVideoEncodeDownsampledPicturesSessionCreateInfoNV dsSession = {
+        .sType = VK_STRUCTURE_TYPE_VIDEO_ENCODE_DOWNSAMPLED_PICTURES_SESSION_CREATE_INFO_NV,
+        .pNext = createInfo.pNext, .downsampleFactors = s->factors };
+    if (s->preferred) {
+        createInfo.flags |= VK_VIDEO_SESSION_CREATE_ALLOW_ENCODE_DOWNSAMPLED_PICTURES_BIT_NV;
+        createInfo.pNext = &dsSession;
+    }
+    return vkCreateVideoSessionKHR(device, &createInfo, NULL, session);
+}
+
+/* One image per encode holding a downsampled picture per factor, one factor per image here
+ * (the same structure is used for a mipmapped image whose levels hold the factors).
+ * alignment is a common multiple of pictureAccessGranularity and downsampledPictureGranularity. */
+VkImageCreateInfo dsImageCreateInfo(const VkVideoProfileListInfoKHR* profileList, VkFormat pictureFormat,
+                                    VkExtent2D maxCodedExtent, uint32_t bit, VkExtent2D alignment,
+                                    VkImageCreateFlags reportedFlags,
+                                    VkVideoEncodeDownsampledPictureImageCreateInfoNV* dsImage /* out */)
+{
+    const VkExtent2D e = dsExtent(maxCodedExtent, dsFactor(bit));
+    *dsImage = (VkVideoEncodeDownsampledPictureImageCreateInfoNV){
+        .sType = VK_STRUCTURE_TYPE_VIDEO_ENCODE_DOWNSAMPLED_PICTURE_IMAGE_CREATE_INFO_NV,
+        .pNext = profileList,
+        .downsampleFactors = 1u << bit };      /* the factor this image holds */
+    VkImageCreateInfo ci = {
+        .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+        .pNext = dsImage,
+        .flags = reportedFlags & (VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT | VK_IMAGE_CREATE_EXTENDED_USAGE_BIT),
+        .imageType = VK_IMAGE_TYPE_2D,
+        .format = pictureFormat,
+        .extent = { ALIGN_UP(e.width, alignment.width), ALIGN_UP(e.height, alignment.height), 1 },
+        .mipLevels = 1,
+        .arrayLayers = 1,
+        .samples = VK_SAMPLE_COUNT_1_BIT,
+        .tiling = VK_IMAGE_TILING_OPTIMAL,
+        .usage = VK_IMAGE_USAGE_VIDEO_ENCODE_SRC_BIT_KHR | VK_IMAGE_USAGE_STORAGE_BIT,
+        .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+        .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED };
+    return ci;
+}
+
+/* With IMPLEMENTATION, the DPB images get downsampled reference storage for the session factors.
+ * Nothing else changes: they are bound, transitioned and synchronized as before. */
+VkImageCreateInfo dsDpbImageCreateInfo(const VkImageCreateInfo* baseDpbInfo, const DsSupport* s,
+                                       VkVideoEncodeDownsampledPictureImageCreateInfoNV* dsImage /* out */)
+{
+    *dsImage = (VkVideoEncodeDownsampledPictureImageCreateInfoNV){
+        .sType = VK_STRUCTURE_TYPE_VIDEO_ENCODE_DOWNSAMPLED_PICTURE_IMAGE_CREATE_INFO_NV,
+        .pNext = baseDpbInfo->pNext,
+        .downsampleFactors = s->factors };
+    VkImageCreateInfo ci = *baseDpbInfo;
+    ci.pNext = dsImage;
+    ci.mipLevels = 1;
+    return ci;
+}
+----
+
+=== Encoding with Downsampled Pictures
+
+The producer writes the encode input picture and the downsampled pictures of every factor in one pass, transitions them to `VK_IMAGE_LAYOUT_VIDEO_ENCODE_SRC_KHR`, and signals a timeline semaphore that the encode submission waits on at `VK_PIPELINE_STAGE_2_VIDEO_ENCODE_BIT_KHR`.
+The reference slots are those of the application's encoder, unchanged.
+
+[source,c]
+----
+/* ds holds this frame's downsampled pictures, one per factor of the session, or is NULL:
+ * a frame without downsampled pictures leaves the structure out. The application switches
+ * between the two only at a frame that uses no reference pictures, such as an IDR frame. */
+void dsEncode(VkCommandBuffer cmd, const DsSupport* s, DsPics* ds,
+              const VkVideoEncodeInfoKHR* baseEncodeInfo, uint64_t encodeValue)
+{
+    const VkVideoEncodeDownsampledPicturesInfoNV dsInfo = {
+        .sType = VK_STRUCTURE_TYPE_VIDEO_ENCODE_DOWNSAMPLED_PICTURES_INFO_NV,
+        .pNext = baseEncodeInfo->pNext,                  /* codec-specific picture information */
+        .downsampleFactors = s->factors,                 /* all factors of the session */
+        .downsampledInputPictureCount = s->factorCount,  /* bits set in s->factors */
+        .pDownsampledInputPictures = ds != NULL ? ds->resources : NULL,
+        .filterClass = VK_VIDEO_ENCODE_DOWNSAMPLING_FILTER_CLASS_LOW_PASS_NV,
+        .referenceSource = s->source,                    /* IMPLEMENTATION: DPB images carry the storage */
+        .components = s->caps.requiredComponents };      /* the planes dsDownsample writes */
+    VkVideoEncodeInfoKHR encodeInfo = *baseEncodeInfo;
+    if (ds != NULL)
+        encodeInfo.pNext = &dsInfo;                      /* the same choice until the next IDR */
+    vkCmdEncodeVideoKHR(cmd, &encodeInfo);
+    if (ds != NULL)
+        ds->lastEncodeValue = encodeValue;               /* reusable once this encode completes */
+}
+----
+
+
+== Issues
+
+=== Is this extension standalone, or layered on a video precoding extension?
+
+*RESOLVED*: Standalone.
+It depends only on `VK_KHR_video_encode_queue`, and its per-encode structure extends `VkVideoEncodeInfoKHR`, so a precoding extension can accept the same structure later.
+
+
+=== Why a set of downsample factors, all or none per video encode operation?
+
+Encoders run several reduced-resolution analyses at different scales: for example, rate control and adaptive quantization can read 2x2 pictures, a look-ahead stage 4x4 pictures, and a pyramidal motion search 2x2, 4x4, and 8x8 pictures.
+
+*RESOLVED*: The downsample factor is a bitmask with 2x2, 4x4, 8x8, and 16x16, and a video session uses any non-empty set of the factors its video profile supports, including sets without 2x2, such as 4x4 and 8x8.
+Each video encode operation specifies a picture for every factor of the video session, or none.
+The implementation prepares its analysis for the whole set when the video session is created, and the downsampled reference pictures it keeps for a DPB picture cover the same set; a partial set per operation would leave the analysis either repeating work or guessing which stages to skip, and make the downsampled reference pictures of a DPB picture depend on which operation activated it.
+An operation without downsampled pictures is valid whenever its reference pictures were also reconstructed without them, as they are never mandatory.
+The factors are powers of two, which match mip levels `1` to `4` of an image, and a larger factor can be added later as a new bit.
+
+
+=== Why does every reference picture need the downsampled picture mode of the operation that uses it?
+
+The analysis of a video encode operation reads the encode input picture, or the downsampled encode input pictures, together with the corresponding data of its reference pictures, and all of these resources have to be at the same resolution: full resolution, or downsampled with the same reference source.
+The downsampled reference pictures kept for a reference picture are derived from downsampled encode input pictures with the color components and filter class of the operation that reconstructed it, so the downsampled picture mode also includes these.
+A video encode operation whose reference pictures were reconstructed with a different downsampled picture mode would mix resolutions.
+
+*RESOLVED*: Each picture reference of a DPB slot records the downsampled picture mode of the operation that reconstructed it, and every reference picture of an operation has to have the operation's mode.
+That is the whole rule: the mode of the previous operation is not tracked, so consecutive operations can have different modes as long as each uses only reference pictures with its own mode.
+The simplest place to change the mode is an operation that uses no reference pictures, such as one that encodes an IDR picture starting a closed group of pictures; applications already restructure their prediction at such points.
+A stream that uses intra refresh instead of periodic IDR pictures, in which every operation references the preceding ones, keeps one downsampled picture mode unless the application inserts an IDR picture.
+
+
+=== Why one implementation-managed reference source?
+
+*RESOLVED*: The implementation can produce the downsampled reference pictures itself: either its analysis already reconstructs reduced-resolution pictures, or it copies the downsampled encode input pictures it receives into storage of the DPB picture.
+Either way, the application keeps no downsampled pictures alive per DPB slot, associates nothing with DPB slots, and can reuse each downsampled encode input picture once the video encode operation that reads it completes.
+Application-written downsampled reference pictures, derived from encode input pictures or from reconstructed pictures and associated with DPB slots, would need a per-DPB-slot structure, association and lifetime rules, validation of the association at execution time, and a pool of pictures that lives as long as the DPB slots, for every downsample factor.
+They are left to a later extension if an implementation needs them; bits `0x1` and `0x2` of the reference source and structure type offset 4 are reserved for that.
+Which derivation the implementation uses is its choice and is not reported; it can differ per picture.
+
+
+=== Why does the DPB image declare its downsample factors?
+
+*RESOLVED*: So that the implementation can plan the downsampled reference storage when the image is created.
+The image creation parameters, the extent, the format, the video profiles, and the downsample factors, describe the storage completely, and its memory is part of the memory requirements of the image.
+The downsample factors of a DPB image include those of every video session that stores downsampled reference pictures in it.
+A device whose DPB images cannot hold this storage reports no reference source and uses only the downsampled encode input pictures.
+
+
+=== Why no session configuration list?
+
+*RESOLVED*: Only the downsample factors determine what the implementation prepares for the analysis, so only they are declared at video session creation.
+The filter class, the reference source, and the color components describe the pictures of each video encode operation and need no preparation, so a list of configurations, and the rules for matching operations against it, are not needed.
+
+
+=== Which image usage and layout do downsampled pictures use?
+
+*RESOLVED*: Downsampled encode input pictures use the encode input picture usage and layout.
+Downsampled reference storage has no usage, format, or layout of its own and follows the DPB picture.
+No new image usage flag, image layout, pipeline stage, or access flag is needed; a new usage flag would also only fit in the 64-bit image usage flags of `VK_KHR_extended_flags`.
+
+
+=== Is the downsampling filter mandated?
+
+*RESOLVED*: No.
+Any filter can be used, including chains of smaller reductions, and each operation only declares its class.
+`VK_VIDEO_ENCODE_DOWNSAMPLING_FILTER_CLASS_LOW_PASS_NV` is the default value `0`; a further class can be added later without a layout change.
+
+
+=== Do applications need to produce every color component?
+
+*RESOLVED*: No.
+`requiredComponents`, per video profile including its tuning mode, reports whether the analysis uses luma, chroma, or both, and each operation declares the components it provides in `components`.
+An application can produce only the required plane, supply only that plane as a single-plane picture, or supply complete pictures, for example mip levels of the encode input picture; an operation reads only the components that are both declared and required.
+
+
+=== Can a downsampled picture hold only one plane?
+
+*RESOLVED*: Yes, when the operation declares a single color component.
+A luma-only downsampled picture can be plane 0 alone, and a chroma-only one plane 1 alone if `pictureFormat` has two planes: either a view of that plane of an image in `pictureFormat`, or an image of its own in the plane's compatible format, created with `VkVideoEncodeDownsampledPictureImageCreateInfoNV`.
+Single-plane pictures are accepted by every implementation that supports the extension, without a capability flag; an implementation whose analysis needs both components never sees one, since `components` then has to include both.
+The offset, extent and granularities of a single-plane picture stay in the coordinates of the downsampled picture, as for a complete picture: a chroma-only picture with a 1920x1080 4:2:0 input and the 2x2 factor has a coded extent of 960x540 and is held by 480x270 texels of an `R8G8` image or of plane 1, with offsets that are multiples of the chroma subsampling.
+With a three-plane format, Cb and Cr are in different planes and one view cannot select both, so a chroma-only picture keeps the session format.
+The image creation rule accepts the plane formats only together with `VkVideoEncodeDownsampledPictureImageCreateInfoNV` and video encode input as the only video coding usage: it matches the plane format against the video format properties queried for `VK_IMAGE_USAGE_VIDEO_ENCODE_SRC_BIT_KHR` alone, and leaves the other usages and flags, such as the `VK_IMAGE_USAGE_STORAGE_BIT` a compute shader writing the plane needs, to the image format properties of the plane format, as for any image.
+The image view rule exempts those views from requiring `VK_FORMAT_FEATURE_VIDEO_ENCODE_INPUT_BIT_KHR`, which a plane format does not report.
+
+
+=== How are padding and row pitch handled?
+
+*RESOLVED*: When the image is created: `VkVideoEncodeDownsampledPictureImageCreateInfoNV` lets the implementation lay out images for the accesses of its analysis.
+The area outside the coded extent that the analysis might read is bounded by `downsampledPictureGranularity`, one value applied in the texels of each downsampled picture, and by `pictureAccessGranularity`, so that applications can fill or clear it.
+
+
+=== Are downsampled pictures ever required?
+
+*RESOLVED*: No.
+Implementations only report a recommendation, and those that can derive the pictures themselves report `VK_VIDEO_ENCODE_DOWNSAMPLED_PICTURES_CAPABILITY_IMPLEMENTATION_DOWNSAMPLING_BIT_NV`.
+A capability requiring them can be added later without a layout change.
+
+
+=== Does the API say when the implementation uses the downsampled pictures?
+
+*RESOLVED*: No.
+When and how the analysis uses them, for example in which rate control modes, is an implementation detail: the implementation may ignore the specified pictures whenever it finds that appropriate.
+Only coded extents below `minEncodeInputCodedExtent` guarantee that no downsampled picture is accessed, so that applications can skip producing them for small pictures.
+The recommendation is per video encode quality level, and nothing is reported per rate control mode.
+
+
+=== Are the results of the reduced-resolution analysis visible to the application?
+
+*RESOLVED*: No.
+Downsampled reference pictures stay in downsampled reference storage, which only video encode operations access, and other intermediate data stays in implementation-internal storage, such as video session memory.
+The application records, synchronizes, and queries one video encode operation per encoded picture.
+
+
+=== Can a downsampled reference picture be a downsampled encode input picture?
+
+*RESOLVED*: No.
+It is stored in the downsampled reference storage of the reconstructed picture, which no video picture resource can refer to.
+This matters because the operation reads the downsampled encode input pictures while it writes the downsampled reference pictures, and an implementation can read input ahead of, and write reconstructed data behind, the block it encodes.
+When the implementation derives a downsampled reference picture from a downsampled encode input picture, it copies it.
+
+
+=== How do downsampled pictures interact with multi-level Y′C~B~C~R~ images?
+
+`VK_NV_ycbcr_image_mipmaps` allows images whose format requires a sampler Y′C~B~C~R~ conversion to have more than one mip level.
+
+*RESOLVED*: Mip level _n_ of the encode input image can hold the downsampled encode input picture with factor 2^_n_^, written by the application, and the pictures of several factors are several mip levels of the same image, each specified with an image view of its own: a video picture resource uses only the base mip level of its view.
+Mip level extents are rounded down, and with that extension the largest plane is also aligned down to the chroma subsampling, while the downsampled coded extent rounds up, so the selected level has to be at least the downsampled coded extent with its factor, which the valid usage requires.
+For example, 1080 rows give a level 3 of 134 rows, while the 8x8 downsampled coded extent has 135 rows; 1080 is a multiple of 8, but the chroma alignment of each level loses the row; padding the base level to 1088 rows, a multiple of twice the largest factor, gives 136 rows at level 3 and avoids this.
+Image barriers and layout transitions include every accessed level.
+Downsampled reference storage is not a mip level, and a DPB image with downsampled reference storage has one mip level.
+
+
+=== How is `minEncodeInputCodedExtent` chosen?
+
+*RESOLVED*: It is implementation-dependent and reported per video profile.
+Implementations also accept downsampled pictures whose coded extent is below `VkVideoCapabilitiesKHR::minCodedExtent`, as downsampled pictures are not limited by it.
+
+
+=== How does the downsampled coded extent relate to codec-level cropping?
+
+*RESOLVED*: It is always derived from `codedExtent`.
+Implementations that need the rows or columns beyond it use the texels permitted by the granularity rule.
+
+
+=== How do downsampled pictures interact with split-frame encoding?
+
+*RESOLVED*: Downsampled pictures always cover the whole picture, and the implementation maps them to strips internally.
+
+
+=== How does this extension interact with a video precoding extension?
+
+*RESOLVED*: Inline precoding happens inside the video encode operation, so this extension applies to it unchanged.
+A video precoding extension that adds separate precoding operations defines whether they also take downsampled pictures, in which pipeline stage, and how to avoid two ways of specifying them.
+
+
+=== How is protected content handled?
+
+*RESOLVED*: As for the encode input picture: in an unprotected command buffer without `protectedNoFault`, downsampled encode input pictures cannot be protected.
+Downsampled reference storage is protected exactly when the DPB image is.
+A multi-vendor successor needs to confirm that implementations supporting protected video encode can read unprotected downsampled pictures in protected command buffers.
+
+
+=== Which video profiles and quality levels are expected to report support and a preference?
+
+*RESOLVED*: This is implementation-dependent.
+An implementation is expected to report support only for video profiles and tuning modes where its reduced-resolution analysis is validated, and `prefersDownsampledPictures` for the quality levels whose encoding uses a reduced-resolution analysis stage, together with the downsample factors that stage reads and the reference source that works best for it.
+
+
+=== Why "downsampled" and not "subsampled"?
+
+*RESOLVED*: Subsampling already refers to chroma subsampling and to images used with fragment density maps.
+
+
+=== Why is this an NV extension?
+
+*RESOLVED*: It allows gathering implementation and application experience.
+The structures are defined so that a multi-vendor extension can provide the same functionality with identical structure layouts.
+
+
+== Validation and Tools
+
+No GPU-assisted validation is needed.
+The validation layers check that every video encode operation with downsampled pictures specifies one picture resource per downsample factor of the video session, that each has the downsampled coded extent of its factor and fits its image subresource, that the pictures are distinct image subresources, and that the DPB images used with `VK_VIDEO_ENCODE_DOWNSAMPLED_REFERENCE_SOURCE_IMPLEMENTATION_BIT_NV` were created with `VkVideoEncodeDownsampledPictureImageCreateInfoNV` covering the factors.
+Synchronization validation treats every downsampled encode input picture as a `VK_ACCESS_2_VIDEO_ENCODE_READ_BIT_KHR` access in `VK_PIPELINE_STAGE_2_VIDEO_ENCODE_BIT_KHR`, independent of whether the implementation accesses it.
+Downsampled reference storage needs nothing additional: its accesses are part of the accesses to the reconstructed and reference pictures.
+
+Capture and replay tools need no special support: the array has an explicit count.
+Tools that restore the contents of DPB images, for example to start a replay in the middle of a video stream, leave their downsampled reference storage undefined, which only affects the encoding decisions of the replayed operations.
+
+The conformance tests are expected to cover:
+
+  * Consistency of the capabilities and recommendations: 2x2 always supported with support, `usedDownsampleFactors` within `supportedDownsampleFactors` and not `0` when preferred, `preferredReferenceSource` within `supportedReferenceSources`, and `minEncodeInputCodedExtent` within the coded extent limits.
+  * Video sessions with every supported set of downsample factors, including sets without 2x2.
+  * Compliant bitstreams when downsampled pictures contain arbitrary data.
+  * Starting and stopping downsampled pictures at video encode operations without reference pictures and at operations whose reference pictures all have the new mode, with and without `VK_VIDEO_ENCODE_DOWNSAMPLED_REFERENCE_SOURCE_IMPLEMENTATION_BIT_NV`, and the validation error for a reference picture reconstructed with another downsampled picture mode, including another `components` or `filterClass` value.
+  * Downsampled encode input pictures as mip levels of one image, as separate images, and as single-plane pictures, including chroma-only pictures in a separate `R8G8` image sized to the chroma plane and as a plane 1 view, with nonzero offsets.
+  * Single-plane picture images created with `VK_IMAGE_USAGE_VIDEO_ENCODE_SRC_BIT_KHR | VK_IMAGE_USAGE_STORAGE_BIT`, and the format query rejecting unsupported downsample factors.
+  * Rewriting the downsampled encode input pictures once the video encode operation that read them completes, with `VK_VIDEO_ENCODE_DOWNSAMPLED_REFERENCE_SOURCE_IMPLEMENTATION_BIT_NV`.
+  * A reconstructed picture whose coded extent differs from the encode input picture, for example with AV1 frame size override, leaving the downsampled reference storage undefined.
+
+
+== Further Functionality
+
+  * Downsampled encode input pictures produced by the implementation for some factors, making individual entries optional.
+  * Application-written downsampled reference pictures associated with DPB slots, as new reference sources.
+  * Per-factor color components and bit depths, for analysis stages that read, for example, 8-bit pictures of a 10-bit video stream.
+  * A capability indicating that the implementation requires downsampled pictures.
+  * Integration with a video precoding extension.
+  * A multi-vendor successor with identical structure layouts.
