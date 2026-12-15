@@ -94,7 +94,7 @@ jobs:
       - run: ./makeSpec -clean -spec core -genpath gencore QUIET= -j${nproc} -Otarget html
 
   spec-generate:
-    name: Build the vulkan specification and generate any associated files (such as vulkan.h)
+    name: Build the vulkan specification and generate any associated files (such as vulkan_core.h)
     runs-on: ubuntu-latest
     container: khronosgroup/docker-images@sha256:368d8cd194df6a7197bf39426780ec02078b0771e4da9b906daa9e6f617dc0c1
 
@@ -121,6 +121,37 @@ jobs:
         with:
           name: spec-outputs
           path: spec-outputs.tar
+
+  vksc-generate:
+    name: Build the vulkan sc specification and generate any associated files (such as vulkan_sc_core.h)
+    runs-on: ubuntu-latest
+    container: khronosgroup/docker-images@sha256:368d8cd194df6a7197bf39426780ec02078b0771e4da9b906daa9e6f617dc0c1
+    env: |
+        NODE_PATH: /usr/lib/node_modules
+        VULKAN_API: vulkansc
+
+    steps:
+      - uses: actions/checkout@v5
+      - name: Setup environment
+      - name: Build the all-extensions spec as published in the registry, with other common targets
+        run: ./makeSpec -clean -spec all -version sc1.0 -genpath genvksc QUIET= -j${nproc} -Otarget validusage styleguide registry html
+      #- name: Check consistency of internal xrefs and anchors in the output, now that an HTML output is available
+      #  run: make check-xrefs
+      - name: Build headers, for use by all later stages
+        run: make -C xml GENERATED=../genvksc validate install test
+      - name: Build combined headers. These are not used downstream but need to be tested for VulkanSC-Headers updates
+        run: VULKAN_API=vulkan make -C xml GENERATED=../genvksc-combined GENOPTS="-apiname vulkansc -mergeApiNames vulkan -defaultExtensions vulkansc" install test
+      - name: Package generated spec
+        # https://github.com/actions/upload-artifact#limitations
+        # upload-artifact would upload all of almost 10k files individually
+        # to GitHub, taking an inordinate amount of time.
+        # Make a single tarball to upload instead
+        run: tar -cvf spec-outputs.tar genvksec/ genvksc-combined/
+      - name: Archive generated spec
+        uses: actions/upload-artifact@v7
+        with:
+          name: spec-outputs-sc
+          path: spec-outputs-sc.tar
 
   hpp-generate:
     name: Generate the vulkan C++ header (vulkan.hpp)
