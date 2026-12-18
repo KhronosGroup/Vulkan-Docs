@@ -34,6 +34,23 @@
 #   -apiname APINAME      API name to generate
 #   -basespec             Also generate a 'baseline' HTML specification
 #   -diffspec             Also generate an HTML diff with the baseline specification
+#   -basecommit ID        Branch or commit ID of the baseline spec
+#   -submitcommmit ID     Branch or commit ID of the extended spec
+#   -nobasecommitexts     Do not include specified extensions in baseline spec when -basecommit is specified
+#
+#   If neither -basecommit nor -submitcommit are specified, the submission is generated
+#   in the current branch or commit.
+#   The baseline spec is the 'ratified' target.
+#   The extended spec is the 'ratified' target plus any specified extensions, and all
+#   their implicit or explicit dependencies.
+#
+#   If both -basecommit nor -submitcommit are specified, differences are between
+#   those commits with the specified extensions applied to both commits.
+#   This is used when re-ratifying an extension in flight, and the only
+#   differences between the two commits should be those relative to the
+#   specified extensions.
+#
+#   It is an error to specify only one of -basecommit and -submitcommit.
 
 import argparse, os, string, subprocess, sys
 
@@ -111,12 +128,17 @@ def makeSubmit(args, apideps = None, target='html'):
     print('echo Dependent extensions:', ' '.join(sorted(extraexts)))
     print('')
 
+    # Is this submission only related to differences between commits?
+    isCommitRelative = (args.basecommit != None)
+
     # Generate shell commands to build the specs
     print('mkdir -p', args.outdir)
 
     # Generate extended spec with required extensions + previously ratified
     # language.
     print(f'echo DEBUG: Making extended spec {specFileName}')
+    if isCommitRelative:
+        print(f'git switch --detach {args.submitcommit}')
     extendedSpec = makeTarget(args.outdir,
                               extensions=requiredexts.union(extraexts),
                               submitFileName=specFileName,
@@ -127,8 +149,16 @@ def makeSubmit(args, apideps = None, target='html'):
     if args.basespec or args.diffspec:
         # Generate baseline spec with just previously ratified language
         print(f'echo DEBUG: Making base spec {baseFileName}')
+
+        if isCommitRelative and (args.nobasecommitexts is False):
+            # Always generate submission relative to another commit using
+            # the same set of extensions.
+            print(f'git switch --detach {args.basecommit}')
+            extensions = requiredexts.union(extraexts)
+        else:
+            extensions = extraexts
         baseSpec = makeTarget(args.outdir,
-                              extensions=extraexts,
+                              extensions=extensions,
                               submitFileName=baseFileName,
                               title='(with only ratified extensions)',
                               target=target)
@@ -174,8 +204,20 @@ if __name__ == '__main__':
     parser.add_argument('-diffspec', action='store_true',
                         default=True,
                         help='Generate HTML diff between baseline and extended specifications')
+    parser.add_argument('-basecommit', action='store',
+                        default=None,
+                        help='Baseline branch or commit ID')
+    parser.add_argument('-submitcommit', action='store',
+                        default=None,
+                        help='Extended branch or commit ID')
+    parser.add_argument('-nobasecommitexts', action='store_true',
+                        default=True,
+                        help='Do not include extensions in baseline spec build when -basecommit specified')
 
     args = parser.parse_args()
+
+    if (args.basecommit is None) != (args.submitcommit is None):
+        raise UserWarning(f'{0}: neither or both of -basecommit and -submitcommit must be specified')
 
     # Look for scripts/extdependency.py
     # This requires makeSpec to be invoked from the repository root, but we

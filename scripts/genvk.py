@@ -448,11 +448,25 @@ def makeGenOpts(args):
     # The platform header name is usually based on the platform attribute in
     # the XML, but can be overridden as needed.
 
-    deps = ApiDependencies(args.registry)
+    # Platform extensions must be collected for every API whose definitions
+    # are emitted (the default API plus any merged APIs), so that e.g. a
+    # combined vulkansc+vulkan build still moves Vulkan-only platform
+    # extensions out of vulkan_core.h.
+    depApiNames = [defaultAPIName]
+    if mergeApiNames:
+        for n in mergeApiNames.split(','):
+            n = n.strip()
+            if n and n not in depApiNames:
+                depApiNames.append(n)
+    depsByApi = [ApiDependencies(args.registry, api_name) for api_name in depApiNames]
+    platformExts = {}
+    for d in depsByApi:
+        for platform, exts in d.platformExts.items():
+            platformExts.setdefault(platform, set()).update(exts)
 
-    for platform in sorted(deps.platformExts):
+    for platform in sorted(platformExts):
         alldeps = set()
-        exts = set(deps.platformExts[platform])
+        exts = set(platformExts[platform])
 
         # Track all extensions in platform headers, to exclude them from
         # core headers.
@@ -461,8 +475,12 @@ def makeGenOpts(args):
         # Combine direct dependencies and interactions of each platform
         # extension
         for ext in sorted(exts):
-            interactions = deps.interactions(ext)
-            alldeps |= interactions
+            # Use the dependencies of an API that supports this extension
+            # (every platform extension is in its own API's allExts).
+            for d in depsByApi:
+                if ext in d.allExts:
+                    alldeps |= d.interactions(ext)
+                    break
 
         # Remove interactions which are in the set of platform extensions
         alldeps -= exts
