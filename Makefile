@@ -136,7 +136,9 @@ JSPAGEMAP = $(GENERATED)/pageMap.cjs
 PYPAGEMAP = $(GENERATED)/pageMap.py
 
 # PDF Equations are written to SVGs, this dictates the location to store those files (temporary)
-PDFMATHDIR = $(OUTDIR)/equations_temp
+# Generate a relative path, to work around asciidoctor-pdf issues treating
+# as markup the `__` in Github Actions' '/__w' repository location default.
+PDFMATHDIR = $(shell realpath --canonicalize-missing --relative-to=. $(PDFDIR)/equations_temp)
 
 # Set VERBOSE to -v to see what asciidoc is doing.
 VERBOSE =
@@ -366,8 +368,7 @@ OPTIMIZEPDF = hexapdf optimize $(OPTIMIZEPDFOPTS)
 pdf: $(PDFDIR)/vkspec.pdf $(SPECSRC) $(COMMONDOCS)
 
 $(PDFDIR)/vkspec.pdf: $(SPECSRC) $(COMMONDOCS)
-	$(QUIET)$(MKDIR) $(PDFDIR)
-	$(QUIET)$(MKDIR) $(PDFMATHDIR)
+	$(QUIET)$(MKDIR) $(PDFDIR) $(PDFMATHDIR)
 	$(QUIET)$(ASCIIDOC) -b pdf $(ADOCOPTS) $(ADOCPDFOPTS) -o $@ $(SPECSRC)
 	$(QUIET)$(OPTIMIZEPDF) $@ $@.out.pdf && mv $@.out.pdf $@
 	$(QUIET)$(RMRF) $(PDFMATHDIR)
